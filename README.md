@@ -35,7 +35,7 @@ FarmLedger keeps a farm's or ranch's records in one place, for people moving off
 | --- | --- |
 | `src/core/` | Shared by everything (see below) |
 | `src/modules/herd/` | Herd management (built on `Ranch-working`): cattle, weights, treatments, sales. |
-| `src/modules/crops/` | Crop management. Built on the `Farm-working` branch. |
+| `src/modules/crops/` | Crop management (built on `Farm-working`): fields, applications, harvest, sales. |
 | `src/app.js` | Screens: setup, home ("Today"), More, the shared record screens, Farm, People, Backup, and each module's screen |
 | `sw.js` | Offline support. Every file the app loads must be listed here; a test checks it. |
 
@@ -60,6 +60,16 @@ Built on `Ranch-working`, in `src/modules/herd/` (`herd.js` is the logic, `index
 - **Treatments** — pick a medicine from the shared **Supplies**, and the module takes it out of stock and, when the label has a meat-withdrawal time, sets a **reminder** for the day the animal can ship. Those animals show on **Today** ("do not ship").
 - **Sales** — record a sale and it writes one **"Cattle sales"** entry into the shared **money** ledger, tagged back to the animal, and marks the animal sold.
 - **Notes and photos** on any animal, via the shared panel.
+
+## The crops module (fields)
+
+Built on `Farm-working`, in `src/modules/crops/` (`crops.js` is the logic, `index.js` the screens). It adds:
+
+- **Plantings** — a crop on a field for a year, pointing at the shared **Land**; a home with acres by crop and a count of what's growing.
+- **Applications** — pick seed, fertilizer or a chemical from the shared **Supplies**; the module takes it out of stock and, from a chemical's label, sets a **re-entry** reminder (stay out of the field) and a **pre-harvest** reminder (earliest harvest date). Fields still in re-entry show on **Today** ("stay out").
+- **Harvest** — record yield and the module marks the planting harvested.
+- **Sales** — write one **"Grain and crop sales"** or **"Hay sales"** entry into the shared **money** ledger, tagged back to the planting.
+- **Notes and photos** on any planting, via the shared panel.
 
 The herd and crop work each stay inside their own folder, so the two branches never edit the same files. A module registers itself with `registerModule()` and gets a menu entry, a card on the home screen, and (optionally) items in the Today list. Its screen gets `ctx`: the current operation's store, the farm, the role and `can()`, `navigate()` and the `ui` helpers. The top of `src/core/modules.js` explains it. Until it has a screen it shows as "coming soon".
 

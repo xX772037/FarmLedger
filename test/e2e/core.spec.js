@@ -42,8 +42,9 @@ test('setup catches what is missing, then opens the farm, which is still there a
   await expect(nav.getByRole('link')).toHaveText(['Home', 'Herd', 'Crops', 'More']);
   await expect(page.getByRole('heading', { name: 'Herd' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Crops' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Open Herd' })).toBeVisible(); // Herd is built on this branch
-  await expect(page.getByText('Coming soon')).toHaveCount(1);               // only Crops is still a stub here
+  await expect(page.getByRole('link', { name: 'Open Herd' })).toBeVisible();  // both modules are built now
+  await expect(page.getByRole('link', { name: 'Open Crops' })).toBeVisible();
+  await expect(page.getByText('Coming soon')).toHaveCount(0);                 // no stub modules left
   await expect(page.getByText(/Nothing due in the next week/)).toBeVisible();
   await expect(page.getByText('Your records are saved on this device.')).toBeVisible();
 
@@ -54,12 +55,11 @@ test('setup catches what is missing, then opens the farm, which is still there a
   expect(errors).toEqual([]);
 });
 
-test('editing the farm: a livestock-only farm hides Crops; the unbuilt module page says coming soon', async ({ page }) => {
-  // On Ranch-working the Herd module is built, so Crops is the "coming soon" one used here.
+test('editing the farm hides a module whose enterprise is turned off', async ({ page }) => {
+  // Both modules are built now, so a crops+livestock farm is offered both.
   await setUp(page);
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Crops' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Crops');
-  await expect(page.getByText('Coming soon.')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Crops'); // the live Crops home
 
   await openMore(page, 'Farm');
   await expect(page.getByLabel('Farm or ranch name')).toHaveValue('Prairie View Farm');

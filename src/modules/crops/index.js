@@ -1,13 +1,207 @@
-// Crop management (Farm-working branch). Add the crop screens here and give this module a render().
-// Until then it shows on the home screen as "coming soon". See src/core/modules.js for what a module can do.
-// Plantings and sprays should point at the shared Land records (fields), take seed and chemicals from the shared
-// Supplies (REI and pre-harvest interval are already there), and add reminders for re-entry and harvest dates.
+// Crop management (Farm-working branch). Screens for fields and crops: a home with acres by crop, a
+// planting page with applications (which pull from Supplies and set re-entry / pre-harvest reminders),
+// harvest, notes and a sale into the shared money ledger. Pure logic lives in crops.js.
+// See src/core/modules.js for what ctx gives a module.
 import { registerModule } from '../../core/modules.js';
+import { isoDay } from '../../core/dates.js';
+import { PRODUCT, LAND, CONTACT } from '../../core/entities.js';
+import {
+  PLANTING, APPLICATION, HARVEST, STATUS,
+  plantingFields, applicationFields, harvestFields, saleFields,
+  savePlanting, saveApplication, removeApplication, saveHarvest, recordSale,
+  activeReentry, summarize, showDate,
+} from './crops.js';
+
+const label = (list, val) => list.find(([v]) => v === val)?.[1] || val || '';
+
+async function refOptions(ops, fields) {
+  const refs = {};
+  for (const f of fields.filter(x => x.type === 'ref')) {
+    refs[f.refType] = (await ops.list(f.refType)).map(r => ({ id: r.id, label: r.data.name || '—' }));
+  }
+  return refs;
+}
+
+const title = (p, fieldName) => `${p.data.crop}${fieldName ? ` · ${fieldName}` : ''} (${p.data.year})`;
 
 export default registerModule({
   id: 'crops',
   title: 'Crops',
   enterprise: 'crops',
-  summary: 'Fields on a map, what was planted, sprayed and harvested, yields and costs, year by year.',
+  summary: 'Fields, what was planted and sprayed with re-entry and harvest dates, yields and crop sales.',
   route: 'crops',
+
+  // Home "Today": fields you have to stay out of because a spray is still in its re-entry window.
+  async today(ctx) {
+    const due = await activeReentry(ctx.store, isoDay());
+    if (!due.length) return [];
+    return [{ text: `${due.length} field${due.length > 1 ? 's' : ''} in re-entry — stay out (first clears ${showDate(due[0].until)})`, href: '#/crops' }];
+  },
+
+  async render(el, ctx) {
+    const [screen, id, sub] = ctx.path;
+    if (screen === 'p' && id) return plantingPage(el, ctx, id, sub);
+    if (screen === 'new') return plantingForm(el, ctx, null);
+    if (screen === 'done') return doneList(el, ctx);
+    return home(el, ctx);
+  },
 });
+
+// ---------------------------------------------------------------- crops home
+
+async function home(el, ctx) {
+  const ops = ctx.store, ui = ctx.ui;
+  const plantings = await ops.list(PLANTING);
+  const fieldById = Object.fromEntries((await ops.list(LAND)).map(l => [l.id, l.data.name]));
+  const sum = summarize(plantings);
+  const due = await activeReentry(ops, isoDay());
+  const growing = plantings.filter(p => p.data.status === 'growing')
+    .sort((a, b) => (fieldById[a.data.fieldId] || a.data.crop).localeCompare(fieldById[b.data.fieldId] || b.data.crop));
+
+  const rows = growing.map(p => {
+    const held = due.some(d => d.planting.id === p.id);
+    return {
+      href: `#/crops/p/${encodeURIComponent(p.id)}`,
+      title: `${title(p, fieldById[p.data.fieldId])}${held ? ' ⏳' : ''}`,
+      detail: [p.data.variety, p.data.acres && `${p.data.acres} ac`].filter(Boolean).join(' · '),
+    };
+  });
+
+  el.innerHTML = `<div><h1>Crops</h1><p class="lead">Your fields on ${ui.esc(ctx.farm.name)}.</p></div>
+    ${due.length ? `<div class="note warn" role="status"><b>${due.length} field${due.length > 1 ? 's' : ''} in re-entry — stay out.</b>
+      <ul>${due.map(d => `<li>${ui.esc(d.name)} — safe to re-enter ${ui.esc(showDate(d.until))}</li>`).join('')}</ul></div>` : ''}
+    <section class="card"><h2>This season</h2>
+      <dl class="totals"><div><dt>Fields growing</dt><dd>${sum.fields}</dd></div><div><dt>Acres planted</dt><dd>${Math.round(sum.acres * 10) / 10}</dd></div><div><dt>Harvested</dt><dd>${sum.harvested}</dd></div></dl>
+      ${sum.byCrop.length ? `<p class="sub">By crop: ${sum.byCrop.map(([c, a]) => `${ui.esc(c)} ${Math.round(a * 10) / 10} ac`).join(' · ')}</p>` : ''}
+    </section>
+    <div class="row no-print"><a class="btn btn-primary btn-big" href="#/crops/new">Add a planting</a>${growing.length ? ui.printButtonHTML() : ''}</div>
+    ${ui.listHTML(rows, 'Nothing growing yet. Add your first planting.')}
+    ${sum.harvested + plantings.filter(p => p.data.status === 'failed').length ? `<p class="no-print"><a href="#/crops/done">See harvested and past (${plantings.length - sum.fields})</a></p>` : ''}`;
+  ui.wirePrint(el, `${ctx.farm.name} · Crops`);
+}
+
+async function doneList(el, ctx) {
+  const ui = ctx.ui;
+  const fieldById = Object.fromEntries((await ctx.store.list(LAND)).map(l => [l.id, l.data.name]));
+  const past = (await ctx.store.list(PLANTING)).filter(p => p.data.status !== 'growing')
+    .sort((a, b) => (b.data.harvestedOn || '').localeCompare(a.data.harvestedOn || ''));
+  const rows = past.map(p => ({
+    href: `#/crops/p/${encodeURIComponent(p.id)}`, title: title(p, fieldById[p.data.fieldId]),
+    detail: [label(STATUS, p.data.status), p.data.harvestedOn && showDate(p.data.harvestedOn)].filter(Boolean).join(' · '),
+  }));
+  el.innerHTML = `<div><p class="no-print"><a href="#/crops">← Crops</a></p><h1>Harvested and past</h1></div>${ui.listHTML(rows, 'None yet.')}`;
+}
+
+// ---------------------------------------------------------------- one planting
+
+async function plantingPage(el, ctx, id, sub) {
+  const ops = ctx.store, ui = ctx.ui;
+  const planting = await ops.get(PLANTING, id);
+  if (!planting) return ctx.navigate('/crops');
+  if (sub === 'edit') return plantingForm(el, ctx, planting);
+
+  const field = await ops.get(LAND, planting.data.fieldId);
+  const apps = (await ops.list(APPLICATION)).filter(a => a.data.plantingId === id).sort((a, b) => b.data.date.localeCompare(a.data.date));
+  const harvests = (await ops.list(HARVEST)).filter(h => h.data.plantingId === id).sort((a, b) => b.data.date.localeCompare(a.data.date));
+  const products = Object.fromEntries((await ops.list(PRODUCT)).map(p => [p.id, p.data.name]));
+  const due = (await activeReentry(ops, isoDay())).find(d => d.planting.id === id);
+  const d = planting.data;
+  const info = [field && field.data.name, d.variety, d.acres && `${d.acres} ac`, d.planted && `planted ${showDate(d.planted)}`,
+    d.status !== 'growing' && label(STATUS, d.status) + (d.harvestedOn ? ` ${showDate(d.harvestedOn)}` : '')].filter(Boolean);
+
+  el.innerHTML = `<div><p class="no-print"><a href="#/crops">← Crops</a></p>
+      <h1>${ui.esc(d.crop)} <span class="sub">(${ui.esc(String(d.year))})</span></h1>
+      <p class="lead">${ui.esc(info.join('  ·  '))}</p></div>
+    ${due ? `<div class="note warn"><b>In re-entry.</b> Stay out of this field until ${ui.esc(showDate(due.until))}.</div>` : ''}
+    <div class="row no-print">
+      ${ctx.can('edit') ? `<a class="btn" href="#/crops/p/${encodeURIComponent(id)}/edit">Edit</a>` : ''}
+      ${ctx.can('money') ? '<button type="button" class="btn" id="sellBtn">Record a sale</button>' : ''}
+    </div>
+    <div id="saleBox"></div>
+    <section class="card"><h2>Applications</h2>
+      ${apps.length ? `<ul class="rows plain">${apps.map(a => `<li><span><b>${ui.esc(products[a.data.productId] || 'Product')}</b>
+        <span class="sub">${ui.esc(showDate(a.data.date))}${a.data.amount ? ` · ${a.data.amount}` : ''}${a.data.acres ? ` · ${a.data.acres} ac` : ''}${a.data.note ? ` · ${ui.esc(a.data.note)}` : ''}${a.data.phiUntil ? ` · harvest after ${ui.esc(showDate(a.data.phiUntil))}` : ''}</span></span>
+        ${ctx.can('edit') ? `<button type="button" class="btn btn-danger" data-del-app="${ui.esc(a.id)}">Delete</button>` : ''}</li>`).join('')}</ul>` : '<p class="sub">No applications yet.</p>'}
+      ${ctx.can('edit') ? `<form id="appForm" novalidate><h3>Record an application</h3>${ui.fieldsHTML(applicationFields, { date: isoDay() }, { refs: await refOptions(ops, applicationFields) })}
+        <p class="hint">Takes the amount out of Supplies, and sets re-entry and pre-harvest reminders from a chemical's label.</p>
+        <div class="row"><button type="submit" class="btn btn-primary">Save application</button></div></form>` : ''}
+    </section>
+    <section class="card"><h2>Harvest</h2>
+      ${harvests.length ? `<ul class="rows plain">${harvests.map(h => `<li><span><b>${h.data.yieldAmount} ${ui.esc(h.data.unit)}</b>
+        <span class="sub">${ui.esc(showDate(h.data.date))}${h.data.moisture ? ` · ${h.data.moisture}% moisture` : ''}${d.acres ? ` · ${Math.round((h.data.yieldAmount / d.acres) * 10) / 10}/ac` : ''}</span></span>
+        ${ctx.can('edit') ? `<button type="button" class="btn btn-danger" data-del-harvest="${ui.esc(h.id)}">Delete</button>` : ''}</li>`).join('')}</ul>` : '<p class="sub">Not harvested yet.</p>'}
+      ${ctx.can('edit') ? `<form id="harvestForm" novalidate><h3>Record harvest</h3>${ui.fieldsHTML(harvestFields, { date: isoDay() })}<div class="row"><button type="submit" class="btn btn-primary">Save harvest</button></div></form>` : ''}
+    </section>
+    <div id="notes"></div>
+    ${ctx.can('edit') ? `<section class="card"><h2>Remove this planting</h2><div class="row">
+      ${d.status === 'growing' ? '<button type="button" class="btn" id="failBtn">Mark failed / abandoned</button>' : ''}
+      <button type="button" class="btn btn-danger" id="delPlanting">Delete record</button></div></section>` : ''}`;
+
+  // applications
+  const af = el.querySelector('#appForm');
+  if (af) {
+    ui.liveFields(af, applicationFields);
+    af.addEventListener('submit', async e => {
+      e.preventDefault();
+      try { await saveApplication(ops, planting, ui.readFields(af, applicationFields)); plantingPage(el, ctx, id); }
+      catch (err) { ui.showErrors(af, err.fields || {}); }
+    });
+  }
+  el.querySelectorAll('[data-del-app]').forEach(b => b.addEventListener('click', () => ui.confirmClick(b, 'Tap again to delete', async () => { await removeApplication(ops, b.dataset.delApp); plantingPage(el, ctx, id); })));
+
+  // harvest
+  const hf = el.querySelector('#harvestForm');
+  hf?.addEventListener('submit', async e => {
+    e.preventDefault();
+    try { await saveHarvest(ops, planting, ui.readFields(hf, harvestFields)); plantingPage(el, ctx, id); }
+    catch (err) { ui.showErrors(hf, err.fields || {}); }
+  });
+  el.querySelectorAll('[data-del-harvest]').forEach(b => b.addEventListener('click', () => ui.confirmClick(b, 'Tap again to delete', async () => {
+    await ops.remove(HARVEST, b.dataset.delHarvest);
+    const still = (await ops.list(HARVEST)).some(h => h.data.plantingId === id);
+    if (!still && planting.data.status === 'harvested') await ops.put(PLANTING, { ...planting.data, status: 'growing', harvestedOn: '' }, { id });
+    plantingPage(el, ctx, id);
+  })));
+
+  // notes, sale, remove
+  await ui.notesPanel(el.querySelector('#notes'), ops, { type: PLANTING, id });
+  el.querySelector('#sellBtn')?.addEventListener('click', () => saleForm(el.querySelector('#saleBox'), ctx, planting));
+  el.querySelector('#failBtn')?.addEventListener('click', e => ui.confirmClick(e.currentTarget, 'Tap again to confirm', async () => {
+    await ops.put(PLANTING, { ...d, status: 'failed', harvestedOn: isoDay() }, { id }); plantingPage(el, ctx, id);
+  }));
+  el.querySelector('#delPlanting')?.addEventListener('click', e => ui.confirmClick(e.currentTarget, 'Tap again to delete', async () => { await ops.remove(PLANTING, id); ctx.navigate('/crops'); }));
+}
+
+function saleForm(box, ctx, planting) {
+  const ui = ctx.ui;
+  refOptions(ctx.store, saleFields).then(refs => {
+    box.innerHTML = `<section class="card"><h2>Record a sale</h2>
+      <form id="saleForm" novalidate>${ui.fieldsHTML(saleFields, { date: isoDay() }, { refs })}
+      <p class="hint">Adds the money to your shared records, tagged to this crop.</p>
+      <div class="row"><button type="submit" class="btn btn-primary">Save sale</button></div></form></section>`;
+    const form = box.querySelector('#saleForm');
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      try { await recordSale(ctx.store, planting, ui.readFields(form, saleFields)); ctx.navigate('/crops'); }
+      catch (err) { ui.showErrors(form, err.fields || {}); }
+    });
+    box.querySelector('input,select')?.focus();
+  });
+}
+
+// ---------------------------------------------------------------- add / edit
+
+async function plantingForm(el, ctx, planting) {
+  const ops = ctx.store, ui = ctx.ui;
+  const data = planting ? planting.data : { year: new Date().getFullYear(), status: 'growing' };
+  el.innerHTML = `<div><p class="no-print"><a href="#/crops${planting ? `/p/${encodeURIComponent(planting.id)}` : ''}">← Back</a></p>
+      <h1>${planting ? `Edit ${ui.esc(planting.data.crop)}` : 'Add a planting'}</h1></div>
+    <section class="card"><form id="plantingForm" novalidate>${ui.fieldsHTML(plantingFields, data, { refs: await refOptions(ops, plantingFields) })}
+      <div class="row"><button type="submit" class="btn btn-primary btn-big">${planting ? 'Save changes' : 'Add planting'}</button></div></form></section>`;
+  const form = el.querySelector('#plantingForm');
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    try { const saved = await savePlanting(ops, ui.readFields(form, plantingFields), planting?.id); ctx.navigate(`/crops/p/${encodeURIComponent(saved.id)}`); }
+    catch (err) { ui.showErrors(form, err.fields || {}); }
+  });
+}
