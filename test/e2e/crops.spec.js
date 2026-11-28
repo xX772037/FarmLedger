@@ -1,0 +1,131 @@
+// The crops module (Farm-working): plantings on fields, applications from Supplies that set re-entry
+// and pre-harvest reminders, harvest, and a crop sale into the shared money ledger.
+import { test, expect } from '@playwright/test';
+
+const errorsOf = page => {
+  const e = [];
+  page.on('pageerror', x => e.push(x.message));
+  page.on('console', m => { if (m.type() === 'error') e.push(m.text()); });
+  return e;
+};
+
+async function setUp(page) {
+  await page.goto('/');
+  await page.getByLabel('Farm or ranch name').fill('Halvorsen Farms');
+  await page.getByLabel('Your name').fill('Lee Halvorsen');
+  await page.getByLabel('Crops').check(); // crops only → Crops shows, Herd doesn't
+  await page.getByRole('button', { name: 'Save and start' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Halvorsen Farms');
+}
+const openMore = async (page, name) => {
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'More' }).click();
+  await page.getByRole('navigation', { name: 'More' }).getByRole('link', { name: new RegExp(`^${name}`) }).click();
+};
+const h1 = page => page.getByRole('heading', { level: 1 });
+
+// a field in Land, so plantings have something to point at
+async function addField(page, name = 'North 80') {
+  await openMore(page, 'Land');
+  await page.getByRole('link', { name: 'Add land' }).click();
+  await page.getByLabel('Name').fill(name);
+  await page.getByLabel('Used as').selectOption('field');
+  await page.getByLabel('Acres (optional)').fill('80');
+  await page.getByRole('button', { name: 'Save' }).click();
+}
+
+test('crops shows on the nav for a crop operation, with an acres-by-crop home', async ({ page }) => {
+  await setUp(page);
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  await expect(nav.getByRole('link')).toHaveText(['Home', 'Crops', 'More']);
+  await nav.getByRole('link', { name: 'Crops' }).click();
+  await expect(h1(page)).toHaveText('Crops');
+  await expect(page.getByText('Nothing growing yet. Add your first planting.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'This season' })).toBeVisible();
+});
+
+test('add a planting on a field and see it in the acres summary', async ({ page }) => {
+  const errors = errorsOf(page);
+  await setUp(page);
+  await addField(page);
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Crops' }).click();
+  await page.getByRole('link', { name: 'Add a planting' }).click();
+  await page.getByRole('button', { name: 'Add planting' }).click();
+  await expect(page.getByText('Crop is needed.')).toBeVisible();
+  await page.getByLabel('Field').selectOption({ label: 'North 80' });
+  await page.getByLabel('Crop', { exact: true }).fill('Corn');
+  await page.getByLabel('Variety or hybrid (optional)').fill('DKC 52-08');
+  await page.getByLabel('Acres planted (optional)').fill('80');
+  await page.getByRole('button', { name: 'Add planting' }).click();
+  await expect(h1(page)).toContainText('Corn');
+
+  await page.getByRole('link', { name: '← Crops' }).click();
+  await expect(page.locator('.totals')).toContainText('Acres planted');
+  await expect(page.getByText('By crop: Corn 80 ac')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('an application from Supplies sets a re-entry reminder shown on Today', async ({ page }) => {
+  const errors = errorsOf(page);
+  await setUp(page);
+  await addField(page);
+  // a chemical with a 48-hour re-entry and 30-day pre-harvest
+  await openMore(page, 'Supplies');
+  await page.getByRole('link', { name: 'Add a supply' }).click();
+  await page.getByLabel('Name').fill('Roundup PowerMAX');
+  await page.getByLabel('Kind').selectOption('chemical');
+  await page.getByLabel('Counted in').selectOption('gal');
+  await page.getByLabel('Re-entry interval, hours (optional)').fill('48');
+  await page.getByLabel('Pre-harvest interval, days (optional)').fill('30');
+  await page.getByRole('button', { name: 'Save' }).click();
+
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Crops' }).click();
+  await page.getByRole('link', { name: 'Add a planting' }).click();
+  await page.getByLabel('Field').selectOption({ label: 'North 80' });
+  await page.getByLabel('Crop', { exact: true }).fill('Soybeans');
+  await page.getByRole('button', { name: 'Add planting' }).click();
+  await expect(h1(page)).toContainText('Soybeans');
+
+  await page.getByLabel('Product from Supplies').selectOption({ label: 'Roundup PowerMAX' });
+  await page.getByLabel('Amount used (optional)').fill('40');
+  await page.getByLabel('Note (optional)').fill('burndown');
+  await page.getByRole('button', { name: 'Save application' }).click();
+  await expect(page.getByText('In re-entry.', { exact: false })).toBeVisible();
+  await expect(page.getByText(/harvest after/)).toBeVisible();
+
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
+  await expect(page.getByText(/field.* in re-entry/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('harvest marks the planting done, and a sale lands in the shared ledger', async ({ page }) => {
+  const errors = errorsOf(page);
+  await setUp(page);
+  await addField(page);
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Crops' }).click();
+  await page.getByRole('link', { name: 'Add a planting' }).click();
+  await page.getByLabel('Field').selectOption({ label: 'North 80' });
+  await page.getByLabel('Crop', { exact: true }).fill('Corn');
+  await page.getByLabel('Acres planted (optional)').fill('80');
+  await page.getByRole('button', { name: 'Add planting' }).click();
+
+  // harvest
+  await page.getByLabel('Total yield').fill('16000');
+  await page.getByLabel('Measured in').selectOption('bu');
+  await page.getByRole('button', { name: 'Save harvest' }).click();
+  await expect(page.getByText('16000 bu')).toBeVisible();
+  await expect(page.getByText('200/ac')).toBeVisible();
+
+  // sale
+  await page.getByRole('button', { name: 'Record a sale' }).click();
+  await page.getByLabel('Kind').selectOption('Grain and crop sales');
+  await page.getByLabel('Amount received').fill('64,000.00');
+  await page.getByLabel('Quantity sold (optional)').fill('16000 bu');
+  await page.getByRole('button', { name: 'Save sale' }).click();
+  await expect(h1(page)).toHaveText('Crops');
+
+  await openMore(page, 'Money');
+  await expect(page.locator('.totals')).toContainText('$64,000.00');
+  await expect(page.locator('.rows')).toContainText('Grain and crop sales');
+  await expect(page.locator('.rows')).toContainText('Corn');
+  expect(errors).toEqual([]);
+});

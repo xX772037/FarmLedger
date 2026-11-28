@@ -42,7 +42,8 @@ test('setup catches what is missing, then opens the farm, which is still there a
   await expect(nav.getByRole('link')).toHaveText(['Home', 'Herd', 'Crops', 'More']);
   await expect(page.getByRole('heading', { name: 'Herd' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Crops' })).toBeVisible();
-  await expect(page.getByText('Coming soon')).toHaveCount(2);
+  await expect(page.getByRole('link', { name: 'Open Crops' })).toBeVisible(); // Crops is built on this branch
+  await expect(page.getByText('Coming soon')).toHaveCount(1);               // only Herd is still a stub here
   await expect(page.getByText(/Nothing due in the next week/)).toBeVisible();
   await expect(page.getByText('Your records are saved on this device.')).toBeVisible();
 
