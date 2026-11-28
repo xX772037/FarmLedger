@@ -116,3 +116,48 @@ test('record a sale: the animal is marked sold and the money lands in the shared
   await expect(page.locator('.rows')).toContainText('Sold 303');
   expect(errors).toEqual([]);
 });
+
+test('vaccine catalog: add a shot and it lands in Supplies, ready for treatments', async ({ page }) => {
+  const errors = errorsOf(page);
+  await setUp(page);
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Herd' }).click();
+  await page.getByRole('link', { name: 'Supply catalog' }).click();
+  await expect(h1(page)).toHaveText('Supply catalog');
+  await expect(page.getByText(/not a replacement for the label/)).toBeVisible();
+  // the three sections are present
+  await expect(page.getByRole('heading', { name: 'Vaccines', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Dewormers & parasite control' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Antibiotics & medicines' })).toBeVisible();
+
+  // add one vaccine from a group
+  const row = page.locator('.rows.plain li', { hasText: 'Bovi-Shield Gold 5' }).first();
+  await row.getByRole('button', { name: 'Add' }).click();
+  await expect(row.getByText('In your supplies ✓')).toBeVisible();
+
+  // add a dewormer (0-day withdrawal), saved as a dewormer
+  const dw = page.locator('.rows.plain li', { hasText: 'Cydectin Pour-On' }).first();
+  await dw.getByRole('button', { name: 'Add' }).click();
+  await expect(dw.getByText('In your supplies ✓')).toBeVisible();
+
+  // it shows up in the shared Supplies with its withdrawal filled in
+  await openMore(page, 'Supplies');
+  await expect(page.locator('.rows li')).toContainText(['Bovi-Shield Gold 5']);
+  await page.getByRole('link', { name: /Bovi-Shield Gold 5/ }).click();
+  await expect(page.getByLabel('Meat withdrawal, days (optional)')).toHaveValue('21');
+
+  // and a treatment can now pick it
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Herd' }).click();
+  await page.getByRole('link', { name: 'Add an animal' }).click();
+  await page.getByLabel('Tag or ID').fill('808');
+  await page.getByLabel('Sex').selectOption('cow');
+  await page.getByRole('button', { name: 'Add animal' }).click();
+  await expect(page.getByLabel('Medicine from Supplies').locator('option')).toContainText(['Bovi-Shield Gold 5']);
+
+  // re-opening the catalog shows it already added
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Herd' }).click();
+  await page.getByRole('link', { name: 'Supply catalog' }).click();
+  const row2 = page.locator('.rows.plain li', { hasText: 'Bovi-Shield Gold 5' }).first();
+  await expect(row2.getByText('In your supplies ✓')).toBeVisible();
+  await expect(row2.getByRole('button', { name: 'Add' })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
