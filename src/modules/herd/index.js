@@ -11,6 +11,7 @@ import {
   saveAnimal, saveWeight, saveTreatment, removeTreatment, recordSale,
   activeWithdrawals, summarize, showDate,
 } from './herd.js';
+import { VACCINE_CATALOG, addedNames, addSupplyFromCatalog } from './catalog.js';
 
 const label = (list, val) => list.find(([v]) => v === val)?.[1] || val || '';
 const latestBy = (records, key) => {
@@ -50,6 +51,7 @@ export default registerModule({
     if (screen === 'a' && id) return animalPage(el, ctx, id, sub);
     if (screen === 'new') return animalForm(el, ctx, null);
     if (screen === 'sold') return soldList(el, ctx);
+    if (screen === 'catalog') return catalogPage(el, ctx);
     return home(el, ctx);
   },
 });
@@ -81,10 +83,46 @@ async function home(el, ctx) {
       <dl class="totals"><div><dt>On the ranch</dt><dd>${sum.head}</dd></div><div><dt>Sold</dt><dd>${sum.sold}</dd></div><div><dt>Died/butchered</dt><dd>${sum.died}</dd></div></dl>
       ${sum.byGroup.length ? `<p class="sub">By group: ${sum.byGroup.map(([g, n]) => `${ctx.ui.esc(g)} ${n}`).join(' · ')}</p>` : ''}
     </section>
-    <div class="row no-print"><a class="btn btn-primary btn-big" href="#/herd/new">Add an animal</a>${current.length ? ui.printButtonHTML() : ''}</div>
+    <div class="row no-print"><a class="btn btn-primary btn-big" href="#/herd/new">Add an animal</a>
+      ${ctx.can('edit') ? '<a class="btn" href="#/herd/catalog">Vaccine catalog</a>' : ''}${current.length ? ui.printButtonHTML() : ''}</div>
     ${ui.listHTML(rows, 'No cattle on the ranch yet. Add your first head.')}
     ${sum.sold + sum.died ? `<p class="no-print"><a href="#/herd/sold">See sold and died (${sum.sold + sum.died})</a></p>` : ''}`;
   ui.wirePrint(el, `${ctx.farm.name} · Herd`);
+}
+
+// ---------------------------------------------------------------- vaccine catalog
+
+async function catalogPage(el, ctx) {
+  const ops = ctx.store, ui = ctx.ui;
+  if (!ctx.can('edit')) return ctx.navigate('/herd');
+  const have = await addedNames(ops);
+
+  const groupHTML = g => `<section class="card"><h2>${ui.esc(g.group)}</h2>
+    <ul class="rows plain">${g.items.map(it => {
+      const added = have.has(it.name.trim().toLowerCase());
+      return `<li><span><b>${ui.esc(it.name)}</b> <span class="sub">${ui.esc(it.maker)} · ${ui.esc(it.protects)} · meat withdrawal ${it.meat} days*</span></span>
+        ${added ? '<span class="chip">In your supplies ✓</span>'
+          : `<button type="button" class="btn btn-primary" data-add="${ui.esc(it.name)}">Add</button>`}</li>`;
+    }).join('')}</ul></section>`;
+
+  el.innerHTML = `<div><p class="no-print"><a href="#/herd">← Herd</a></p>
+      <h1>Vaccine catalog</h1>
+      <p class="lead">Tap <b>Add</b> to drop a vaccine into your Supplies. Then treatments can use it and set withdrawal reminders for you.</p></div>
+    <div class="note warn">*The withdrawal days are a typical starting value, <b>not a replacement for the label</b>. Always confirm the dose and withdrawal on the product you actually use — change it any time under More ▸ Supplies.</div>
+    <div id="catalogBody">${VACCINE_CATALOG.map(groupHTML).join('')}</div>
+    <p class="sub">Don't see yours? Add it by hand under <a href="#/more">More ▸ Supplies</a>.</p>`;
+
+  el.querySelectorAll('[data-add]').forEach(b => b.addEventListener('click', async () => {
+    const item = VACCINE_CATALOG.flatMap(g => g.items).find(it => it.name === b.dataset.add);
+    if (!item) return;
+    b.disabled = true;
+    try {
+      await addSupplyFromCatalog(ops, item);
+      const chip = document.createElement('span');
+      chip.className = 'chip'; chip.textContent = 'In your supplies ✓';
+      b.replaceWith(chip);
+    } catch { b.disabled = false; b.textContent = 'Try again'; }
+  }));
 }
 
 async function soldList(el, ctx) {
