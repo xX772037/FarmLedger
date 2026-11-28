@@ -1,0 +1,118 @@
+// The herd module (Ranch-working): add cattle, weigh them, treat from Supplies (which sets a withdrawal
+// reminder shown on Today), and sell one into the shared money ledger.
+import { test, expect } from '@playwright/test';
+
+const errorsOf = page => {
+  const e = [];
+  page.on('pageerror', x => e.push(x.message));
+  page.on('console', m => { if (m.type() === 'error') e.push(m.text()); });
+  return e;
+};
+
+async function setUp(page) {
+  await page.goto('/');
+  await page.getByLabel('Farm or ranch name').fill('Lazy K Ranch');
+  await page.getByLabel('Your name').fill('Kim Keller');
+  await page.getByLabel('Livestock').check(); // livestock only → Herd shows, Crops doesn't
+  await page.getByRole('button', { name: 'Save and start' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Lazy K Ranch');
+}
+const openMore = async (page, name) => {
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'More' }).click();
+  await page.getByRole('navigation', { name: 'More' }).getByRole('link', { name: new RegExp(`^${name}`) }).click();
+};
+const h1 = page => page.getByRole('heading', { level: 1 });
+
+test('herd shows on the nav for a livestock operation, with a head-count home', async ({ page }) => {
+  await setUp(page);
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  await expect(nav.getByRole('link')).toHaveText(['Home', 'Herd', 'More']);
+  await nav.getByRole('link', { name: 'Herd' }).click();
+  await expect(h1(page)).toHaveText('Herd');
+  await expect(page.getByText('No cattle on the ranch yet. Add your first head.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Head count' })).toBeVisible();
+});
+
+test('add an animal, weigh it, and see it in the head count', async ({ page }) => {
+  const errors = errorsOf(page);
+  await setUp(page);
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Herd' }).click();
+  await page.getByRole('link', { name: 'Add an animal' }).click();
+  await page.getByRole('button', { name: 'Add animal' }).click();
+  await expect(page.getByText('Tag or ID is needed.')).toBeVisible();
+  await page.getByLabel('Tag or ID').fill('101');
+  await page.getByLabel('Sex').selectOption('cow');
+  await page.getByLabel('Breed (optional)').fill('Angus');
+  await page.getByRole('button', { name: 'Add animal' }).click();
+  await expect(h1(page)).toHaveText('101');
+  await expect(page.getByText('Cow · Angus')).toBeVisible();
+
+  await page.getByLabel('Weight (lb)').fill('625');
+  await page.getByRole('button', { name: 'Save weight' }).click();
+  await expect(page.getByText('Latest: 625 lb on', { exact: false })).toBeVisible();
+
+  await page.getByRole('link', { name: '← Herd' }).click();
+  await expect(page.locator('.totals')).toContainText('On the ranch');
+  await expect(page.locator('.totals .net, .totals div').first()).toContainText('1');
+  await expect(page.getByRole('link', { name: /101 · nothing|101/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('treating from Supplies sets a withdrawal reminder that shows on Today', async ({ page }) => {
+  const errors = errorsOf(page);
+  await setUp(page);
+  // a vaccine with a 21-day meat withdrawal
+  await openMore(page, 'Supplies');
+  await page.getByRole('link', { name: 'Add a supply' }).click();
+  await page.getByLabel('Name').fill('Vision 7');
+  await page.getByLabel('Kind').selectOption('vaccine');
+  await page.getByLabel('Counted in').selectOption('dose');
+  await page.getByLabel('Meat withdrawal, days (optional)').fill('21');
+  await page.getByRole('button', { name: 'Save' }).click();
+
+  // an animal
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Herd' }).click();
+  await page.getByRole('link', { name: 'Add an animal' }).click();
+  await page.getByLabel('Tag or ID').fill('202');
+  await page.getByLabel('Sex').selectOption('heifer');
+  await page.getByRole('button', { name: 'Add animal' }).click();
+  await expect(h1(page)).toHaveText('202');
+
+  // treat it
+  await page.getByLabel('Medicine from Supplies').selectOption({ label: 'Vision 7' });
+  await page.getByLabel('Amount given (optional)').fill('2');
+  await page.getByLabel('For (optional)').fill('blackleg');
+  await page.getByRole('button', { name: 'Save treatment' }).click();
+  await expect(page.getByText('In withdrawal.', { exact: false })).toBeVisible();
+  await expect(page.locator('.card', { hasText: 'Treatments' })).toContainText('clears');
+
+  // Today surfaces it (the clear date is 21 days out, so it rides the module line, not the 7-day reminder window)
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
+  await expect(page.getByText(/head still in withdrawal/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('record a sale: the animal is marked sold and the money lands in the shared ledger', async ({ page }) => {
+  const errors = errorsOf(page);
+  await setUp(page);
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Herd' }).click();
+  await page.getByRole('link', { name: 'Add an animal' }).click();
+  await page.getByLabel('Tag or ID').fill('303');
+  await page.getByLabel('Sex').selectOption('steer');
+  await page.getByRole('button', { name: 'Add animal' }).click();
+  await expect(h1(page)).toHaveText('303');
+
+  await page.getByRole('button', { name: 'Record a sale' }).click();
+  await page.getByLabel('Price received').fill('1,450.00');
+  await page.getByLabel('Sale weight (lb) (optional)').fill('1320');
+  await page.getByRole('button', { name: 'Save sale' }).click();
+  await expect(h1(page)).toHaveText('Herd');
+  await expect(page.locator('.totals')).toContainText('Sold');
+  await expect(page.getByRole('link', { name: /See sold and died/ })).toBeVisible();
+
+  await openMore(page, 'Money');
+  await expect(page.locator('.totals')).toContainText('$1,450.00');
+  await expect(page.locator('.rows')).toContainText('Cattle sales');
+  await expect(page.locator('.rows')).toContainText('Sold 303');
+  expect(errors).toEqual([]);
+});

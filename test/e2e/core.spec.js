@@ -42,7 +42,8 @@ test('setup catches what is missing, then opens the farm, which is still there a
   await expect(nav.getByRole('link')).toHaveText(['Home', 'Herd', 'Crops', 'More']);
   await expect(page.getByRole('heading', { name: 'Herd' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Crops' })).toBeVisible();
-  await expect(page.getByText('Coming soon')).toHaveCount(2);
+  await expect(page.getByRole('link', { name: 'Open Herd' })).toBeVisible(); // Herd is built on this branch
+  await expect(page.getByText('Coming soon')).toHaveCount(1);               // only Crops is still a stub here
   await expect(page.getByText(/Nothing due in the next week/)).toBeVisible();
   await expect(page.getByText('Your records are saved on this device.')).toBeVisible();
 
@@ -53,27 +54,28 @@ test('setup catches what is missing, then opens the farm, which is still there a
   expect(errors).toEqual([]);
 });
 
-test('editing the farm: a crops-only farm hides Herd; the module page says coming soon', async ({ page }) => {
+test('editing the farm: a livestock-only farm hides Crops; the unbuilt module page says coming soon', async ({ page }) => {
+  // On Ranch-working the Herd module is built, so Crops is the "coming soon" one used here.
   await setUp(page);
-  await page.getByRole('link', { name: 'Herd' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Herd');
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Crops' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Crops');
   await expect(page.getByText('Coming soon.')).toBeVisible();
 
   await openMore(page, 'Farm');
   await expect(page.getByLabel('Farm or ranch name')).toHaveValue('Prairie View Farm');
-  await page.getByLabel('Livestock').uncheck();
+  await page.getByLabel('Crops').uncheck();
   await page.getByLabel('Total acres (optional)').fill('640');
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByRole('status')).toHaveText('Saved.');
   const nav = page.getByRole('navigation', { name: 'Main' });
-  await expect(nav.getByRole('link')).toHaveText(['Home', 'Crops', 'More']);
+  await expect(nav.getByRole('link')).toHaveText(['Home', 'Herd', 'More']);
 
-  await page.goto('/#/herd'); // no longer offered: back to home
+  await page.goto('/#/crops'); // no longer offered: back to home
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Prairie View Farm');
-  await expect(page.getByRole('heading', { name: 'Herd' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Crops' })).toHaveCount(0);
 
   await openMore(page, 'Farm');
-  await page.getByLabel('Crops').uncheck();
+  await page.getByLabel('Livestock').uncheck();
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByText('Tick crops, livestock, or both.')).toBeVisible();
 });
