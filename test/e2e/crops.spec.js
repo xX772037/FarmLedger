@@ -129,3 +129,39 @@ test('harvest marks the planting done, and a sale lands in the shared ledger', a
   await expect(page.locator('.rows')).toContainText('Corn');
   expect(errors).toEqual([]);
 });
+
+test('input catalog: add a chemical and it lands in Supplies with its re-entry filled in', async ({ page }) => {
+  const errors = errorsOf(page);
+  await setUp(page);
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Crops' }).click();
+  await page.getByRole('link', { name: 'Input catalog' }).click();
+  await expect(h1(page)).toHaveText('Input catalog');
+  await expect(page.getByText(/not a replacement for the label/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Crop chemicals' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Seed', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Fertilizer', exact: true })).toBeVisible();
+
+  // add a chemical
+  const row = page.locator('.rows.plain li', { hasText: 'Roundup PowerMAX 3' }).first();
+  await row.getByRole('button', { name: 'Add' }).click();
+  await expect(row.getByText('In your supplies ✓')).toBeVisible();
+  // add a fertilizer too
+  const fert = page.locator('.rows.plain li', { hasText: 'Urea (46-0-0)' }).first();
+  await fert.getByRole('button', { name: 'Add' }).click();
+  await expect(fert.getByText('In your supplies ✓')).toBeVisible();
+
+  // the chemical shows in Supplies with its re-entry hours
+  await openMore(page, 'Supplies');
+  await expect(page.locator('.rows li')).toContainText(['Roundup PowerMAX 3']);
+  await page.getByRole('link', { name: /Roundup PowerMAX 3/ }).click();
+  await expect(page.getByLabel('Re-entry interval, hours (optional)')).toHaveValue('4');
+  await expect(page.getByLabel('Pre-harvest interval, days (optional)')).toHaveValue('7');
+
+  // it's selectable in an application
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Crops' }).click();
+  await page.getByRole('link', { name: 'Input catalog' }).click();
+  const row2 = page.locator('.rows.plain li', { hasText: 'Roundup PowerMAX 3' }).first();
+  await expect(row2.getByText('In your supplies ✓')).toBeVisible();
+  await expect(row2.getByRole('button', { name: 'Add' })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

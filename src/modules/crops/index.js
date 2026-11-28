@@ -11,6 +11,7 @@ import {
   savePlanting, saveApplication, removeApplication, saveHarvest, recordSale,
   activeReentry, summarize, showDate,
 } from './crops.js';
+import { CATALOG_SECTIONS, catalogItems, addedNames, addSupplyFromCatalog } from './catalog.js';
 
 const label = (list, val) => list.find(([v]) => v === val)?.[1] || val || '';
 
@@ -43,6 +44,7 @@ export default registerModule({
     if (screen === 'p' && id) return plantingPage(el, ctx, id, sub);
     if (screen === 'new') return plantingForm(el, ctx, null);
     if (screen === 'done') return doneList(el, ctx);
+    if (screen === 'catalog') return catalogPage(el, ctx);
     return home(el, ctx);
   },
 });
@@ -74,7 +76,8 @@ async function home(el, ctx) {
       <dl class="totals"><div><dt>Fields growing</dt><dd>${sum.fields}</dd></div><div><dt>Acres planted</dt><dd>${Math.round(sum.acres * 10) / 10}</dd></div><div><dt>Harvested</dt><dd>${sum.harvested}</dd></div></dl>
       ${sum.byCrop.length ? `<p class="sub">By crop: ${sum.byCrop.map(([c, a]) => `${ui.esc(c)} ${Math.round(a * 10) / 10} ac`).join(' · ')}</p>` : ''}
     </section>
-    <div class="row no-print"><a class="btn btn-primary btn-big" href="#/crops/new">Add a planting</a>${growing.length ? ui.printButtonHTML() : ''}</div>
+    <div class="row no-print"><a class="btn btn-primary btn-big" href="#/crops/new">Add a planting</a>
+      ${ctx.can('edit') ? '<a class="btn" href="#/crops/catalog">Input catalog</a>' : ''}${growing.length ? ui.printButtonHTML() : ''}</div>
     ${ui.listHTML(rows, 'Nothing growing yet. Add your first planting.')}
     ${sum.harvested + plantings.filter(p => p.data.status === 'failed').length ? `<p class="no-print"><a href="#/crops/done">See harvested and past (${plantings.length - sum.fields})</a></p>` : ''}`;
   ui.wirePrint(el, `${ctx.farm.name} · Crops`);
@@ -90,6 +93,45 @@ async function doneList(el, ctx) {
     detail: [label(STATUS, p.data.status), p.data.harvestedOn && showDate(p.data.harvestedOn)].filter(Boolean).join(' · '),
   }));
   el.innerHTML = `<div><p class="no-print"><a href="#/crops">← Crops</a></p><h1>Harvested and past</h1></div>${ui.listHTML(rows, 'None yet.')}`;
+}
+
+// ---------------------------------------------------------------- input catalog
+
+async function catalogPage(el, ctx) {
+  const ops = ctx.store, ui = ctx.ui;
+  if (!ctx.can('edit')) return ctx.navigate('/crops');
+  const have = await addedNames(ops);
+
+  const detail = it => it.kind === 'chemical'
+    ? [it.maker, it.about, it.rei != null && `REI ${it.rei}h*`, it.phi != null && `PHI ${it.phi}d*`].filter(Boolean).join(' · ')
+    : [it.about, `by the ${it.unit}`].filter(Boolean).join(' · ');
+  const groupHTML = g => `<section class="card"><h3>${ui.esc(g.group)}</h3>
+    <ul class="rows plain">${g.items.map(it => {
+      const added = have.has(it.name.trim().toLowerCase());
+      return `<li><span><b>${ui.esc(it.name)}</b> <span class="sub">${ui.esc(detail(it))}</span></span>
+        ${added ? '<span class="chip">In your supplies ✓</span>'
+          : `<button type="button" class="btn btn-primary" data-add="${ui.esc(it.name)}">Add</button>`}</li>`;
+    }).join('')}</ul></section>`;
+  const sectionHTML = sec => `<h2 class="section">${ui.esc(sec.title)}</h2>${sec.note ? `<p class="sub">${ui.esc(sec.note)}</p>` : ''}${sec.catalog.map(groupHTML).join('')}`;
+
+  el.innerHTML = `<div><p class="no-print"><a href="#/crops">← Crops</a></p>
+      <h1>Input catalog</h1>
+      <p class="lead">Tap <b>Add</b> to drop a chemical, seed or fertilizer into your Supplies. A chemical brings its re-entry time, so applications can set a "stay out" reminder for you.</p></div>
+    <div class="note warn">*REI and pre-harvest come from the product label and change with the crop. These are a starting point, <b>not a replacement for the label</b> — confirm and edit any time under More ▸ Supplies.</div>
+    <div id="catalogBody">${CATALOG_SECTIONS.map(sectionHTML).join('')}</div>
+    <p class="sub">Don't see yours? Add it by hand under <a href="#/more">More ▸ Supplies</a>.</p>`;
+
+  el.querySelectorAll('[data-add]').forEach(b => b.addEventListener('click', async () => {
+    const item = catalogItems().find(it => it.name === b.dataset.add);
+    if (!item) return;
+    b.disabled = true;
+    try {
+      await addSupplyFromCatalog(ops, item);
+      const chip = document.createElement('span');
+      chip.className = 'chip'; chip.textContent = 'In your supplies ✓';
+      b.replaceWith(chip);
+    } catch { b.disabled = false; b.textContent = 'Try again'; }
+  }));
 }
 
 // ---------------------------------------------------------------- one planting
