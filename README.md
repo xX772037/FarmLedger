@@ -34,7 +34,7 @@ FarmLedger keeps a farm's or ranch's records in one place, for people moving off
 | Path | What it is |
 | --- | --- |
 | `src/core/` | Shared by everything (see below) |
-| `src/modules/herd/` | Herd management. Built on the `Ranch-working` branch. |
+| `src/modules/herd/` | Herd management (built on `Ranch-working`): cattle, weights, treatments, sales. |
 | `src/modules/crops/` | Crop management (built on `Farm-working`): fields, applications, harvest, sales. |
 | `src/app.js` | Screens: setup, home ("Today"), More, the shared record screens, Farm, People, Backup, and each module's screen |
 | `sw.js` | Offline support. Every file the app loads must be listed here; a test checks it. |
@@ -51,6 +51,15 @@ FarmLedger keeps a farm's or ranch's records in one place, for people moving off
 | `money.js`, `inventory.js`, `reminders.js`, `dates.js` | Cents and year totals; on hand and lots; the Today list; plain local dates |
 | `ui.js` | Forms drawn from a field list, record lists, two-tap delete, notes-and-photos panel, print button |
 | `backup.js`, `account.js`, `modules.js` | Backup files, the cloud-account slot, module slots |
+
+## The herd module (cattle)
+
+Built on `Ranch-working`, in `src/modules/herd/` (`herd.js` is the logic, `index.js` the screens). It adds:
+
+- **Cattle** — add, weigh and track each head; a head-count home grouped by pasture. Every animal stores `species: 'cattle'`, so sheep, goats or hogs can come later without changing saved records.
+- **Treatments** — pick a medicine from the shared **Supplies**, and the module takes it out of stock and, when the label has a meat-withdrawal time, sets a **reminder** for the day the animal can ship. Those animals show on **Today** ("do not ship").
+- **Sales** — record a sale and it writes one **"Cattle sales"** entry into the shared **money** ledger, tagged back to the animal, and marks the animal sold.
+- **Notes and photos** on any animal, via the shared panel.
 
 ## The crops module (fields)
 
