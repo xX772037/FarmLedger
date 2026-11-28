@@ -59,7 +59,7 @@ Built on `Ranch-working`, in `src/modules/herd/` (`herd.js` is the logic, `index
 - **Cattle** — add, weigh and track each head; a head-count home grouped by pasture. Every animal stores `species: 'cattle'`, so sheep, goats or hogs can come later without changing saved records.
 - **Treatments** — pick a medicine from the shared **Supplies**, and the module takes it out of stock and, when the label has a meat-withdrawal time, sets a **reminder** for the day the animal can ship. Those animals show on **Today** ("do not ship").
 - **Sales** — record a sale and it writes one **"Cattle sales"** entry into the shared **money** ledger, tagged back to the animal, and marks the animal sold.
-- **Vaccine catalog** — a starter list of common cattle vaccines (grouped by purpose: clostridial, respiratory, reproductive, scours, pinkeye). Tap **Add** to drop one into Supplies with a suggested withdrawal (confirm against the label), ready for treatments to use.
+- **Supply catalog** — a starter list of common cattle products grouped in three sections: **vaccines** (clostridial, respiratory, reproductive, scours, pinkeye), **dewormers & parasite control** (pour-ons, injectables, drenches), and **antibiotics & medicines**. Tap **Add** to drop one into Supplies with its kind and a suggested withdrawal (confirm against the label), ready for treatments to use.
 - **Notes and photos** on any animal, via the shared panel.
 
 ## The crops module (fields)
