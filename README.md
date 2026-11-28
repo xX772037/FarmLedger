@@ -70,6 +70,7 @@ Built on `Farm-working`, in `src/modules/crops/` (`crops.js` is the logic, `inde
 - **Applications** — pick seed, fertilizer or a chemical from the shared **Supplies**; the module takes it out of stock and, from a chemical's label, sets a **re-entry** reminder (stay out of the field) and a **pre-harvest** reminder (earliest harvest date). Fields still in re-entry show on **Today** ("stay out").
 - **Harvest** — record yield and the module marks the planting harvested.
 - **Sales** — write one **"Grain and crop sales"** or **"Hay sales"** entry into the shared **money** ledger, tagged back to the planting.
+- **Input catalog** — a starter list of common crop inputs in three sections: **chemicals** (herbicides, fungicides, insecticides) with their re-entry time pre-filled, **seed**, and **fertilizer**. Tap **Add** to drop one into Supplies; a chemical brings its re-entry so applications can set the "stay out" reminder.
 - **Notes and photos** on any planting, via the shared panel.
 
 The herd and crop work each stay inside their own folder, so the two branches never edit the same files. A module registers itself with `registerModule()` and gets a menu entry, a card on the home screen, and (optionally) items in the Today list. Its screen gets `ctx`: the current operation's store, the farm, the role and `can()`, `navigate()` and the `ui` helpers. The top of `src/core/modules.js` explains it. Until it has a screen it shows as "coming soon".
