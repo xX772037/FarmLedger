@@ -47,9 +47,9 @@ test('an application takes stock out and sets re-entry and pre-harvest reminders
   const f = await field(ops);
   const p = await savePlanting(ops, { fieldId: f.id, crop: 'Soybeans' });
   const chem = await chemical(ops);
-  await saveShared(ops, STOCK, { productId: chem.id, date: '2026-05-01', direction: 'in', qty: '100' });
+  await saveShared(ops, STOCK, { pest: 'weeds', applicatorName: 'Lee', productId: chem.id, date: '2026-05-01', direction: 'in', qty: '100' });
 
-  const a = await saveApplication(ops, p, { date: '2026-06-01', productId: chem.id, amount: '40', acres: '80', note: 'burndown' });
+  const a = await saveApplication(ops, p, { date: '2026-06-01', pest: 'weeds', applicatorName: 'Lee', productId: chem.id, amount: '40', acres: '80', note: 'burndown' });
   assert.equal(a.data.reiUntil, '2026-06-03', '48h re-entry = 2 days');
   assert.equal(a.data.phiUntil, '2026-07-01', '30-day pre-harvest');
   assert.equal(onHand((await ops.list(STOCK)).map(s => s.data))[chem.id], 60, '40 gal came out of stock');
@@ -67,7 +67,7 @@ test('seed or fertilizer with no intervals and no amount makes no reminders and 
   const f = await field(ops);
   const p = await savePlanting(ops, { fieldId: f.id, crop: 'Corn' });
   const seed = await saveShared(ops, PRODUCT, { name: 'DKC 52', kind: 'seed', unit: 'bag' });
-  const a = await saveApplication(ops, p, { date: '2026-04-20', productId: seed.id });
+  const a = await saveApplication(ops, p, { date: '2026-04-20', pest: 'seed furrow', applicatorName: 'Lee', productId: seed.id });
   assert.equal(a.data.reiUntil, null); assert.equal(a.data.phiUntil, null);
   assert.equal(a.data.reiReminderId, null); assert.equal(a.data.phiReminderId, null); assert.equal(a.data.stockId, null);
   assert.equal((await ops.list(REMINDER)).length, 0);
@@ -80,8 +80,8 @@ test('deleting an application puts stock back and clears both reminders', async 
   const f = await field(ops);
   const p = await savePlanting(ops, { fieldId: f.id, crop: 'Soybeans' });
   const chem = await chemical(ops);
-  await saveShared(ops, STOCK, { productId: chem.id, date: '2026-05-01', direction: 'in', qty: '100' });
-  const a = await saveApplication(ops, p, { date: '2026-06-01', productId: chem.id, amount: '40' });
+  await saveShared(ops, STOCK, { pest: 'weeds', applicatorName: 'Lee', productId: chem.id, date: '2026-05-01', direction: 'in', qty: '100' });
+  const a = await saveApplication(ops, p, { date: '2026-06-01', pest: 'weeds', applicatorName: 'Lee', productId: chem.id, amount: '40' });
   assert.equal(await removeApplication(ops, a.id), true);
   assert.equal(onHand((await ops.list(STOCK)).map(s => s.data))[chem.id], 100, 'the 40 gal is back');
   assert.equal(await ops.get(REMINDER, a.data.reiReminderId), null);
@@ -97,9 +97,9 @@ test('growing fields in an active re-entry window are listed, latest date wins, 
   const chem = await chemical(ops);
   const a = await savePlanting(ops, { fieldId: f1.id, crop: 'Soybeans' });
   const b = await savePlanting(ops, { fieldId: f2.id, crop: 'Corn' });
-  await saveApplication(ops, a, { date: '2026-06-01', productId: chem.id }); // re-entry clears 06-03
-  await saveApplication(ops, a, { date: '2026-06-05', productId: chem.id }); // clears 06-07 (later)
-  await saveApplication(ops, b, { date: '2026-05-20', productId: chem.id }); // clears 05-22 (past)
+  await saveApplication(ops, a, { date: '2026-06-01', pest: 'weeds', applicatorName: 'Lee', productId: chem.id }); // re-entry clears 06-03
+  await saveApplication(ops, a, { date: '2026-06-05', pest: 'weeds', applicatorName: 'Lee', productId: chem.id }); // clears 06-07 (later)
+  await saveApplication(ops, b, { date: '2026-05-20', pest: 'weeds', applicatorName: 'Lee', productId: chem.id }); // clears 05-22 (past)
 
   const onJun6 = await activeReentry(ops, '2026-06-06');
   assert.deepEqual(onJun6.map(x => [x.name, x.until]), [['North 80', '2026-06-07']]);

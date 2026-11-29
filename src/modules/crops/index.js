@@ -11,7 +11,7 @@ import {
   savePlanting, saveApplication, removeApplication, saveHarvest, recordSale,
   activeReentry, summarize, showDate,
 } from './crops.js';
-import { CATALOG_SECTIONS, catalogItems, addedNames, addSupplyFromCatalog } from './catalog.js';
+import { CATALOG_SECTIONS, catalogItems, addedNames, addSupplyFromCatalog, rupNoteFor, rupNoteForName } from './catalog.js';
 
 const label = (list, val) => list.find(([v]) => v === val)?.[1] || val || '';
 
@@ -108,7 +108,8 @@ async function catalogPage(el, ctx) {
   const groupHTML = g => `<section class="card"><h3>${ui.esc(g.group)}</h3>
     <ul class="rows plain">${g.items.map(it => {
       const added = have.has(it.name.trim().toLowerCase());
-      return `<li><span><b>${ui.esc(it.name)}</b> <span class="sub">${ui.esc(detail(it))}</span></span>
+      const rup = rupNoteFor(it);
+      return `<li><span><b>${ui.esc(it.name)}</b> <span class="sub">${ui.esc(detail(it))}</span>${rup.length ? `<span class="error" style="font-weight:600">⚠ ${ui.esc(rup[0])}</span>` : ''}</span>
         ${added ? '<span class="chip">In your supplies ✓</span>'
           : `<button type="button" class="btn btn-primary" data-add="${ui.esc(it.name)}">Add</button>`}</li>`;
     }).join('')}</ul></section>`;
@@ -145,7 +146,9 @@ async function plantingPage(el, ctx, id, sub) {
   const field = await ops.get(LAND, planting.data.fieldId);
   const apps = (await ops.list(APPLICATION)).filter(a => a.data.plantingId === id).sort((a, b) => b.data.date.localeCompare(a.data.date));
   const harvests = (await ops.list(HARVEST)).filter(h => h.data.plantingId === id).sort((a, b) => b.data.date.localeCompare(a.data.date));
-  const products = Object.fromEntries((await ops.list(PRODUCT)).map(p => [p.id, p.data.name]));
+  const productList = await ops.list(PRODUCT);
+  const products = Object.fromEntries(productList.map(p => [p.id, p.data.name]));
+  const rupItems = productList.map(p => ({ name: p.data.name, note: rupNoteForName(p.data.name) })).filter(x => x.note.length);
   const due = (await activeReentry(ops, isoDay())).find(d => d.planting.id === id);
   const d = planting.data;
   const info = [field && field.data.name, d.variety, d.acres && `${d.acres} ac`, d.planted && `planted ${showDate(d.planted)}`,
@@ -161,11 +164,22 @@ async function plantingPage(el, ctx, id, sub) {
     </div>
     <div id="saleBox"></div>
     <section class="card"><h2>Applications</h2>
-      ${apps.length ? `<ul class="rows plain">${apps.map(a => `<li><span><b>${ui.esc(products[a.data.productId] || 'Product')}</b>
-        <span class="sub">${ui.esc(showDate(a.data.date))}${a.data.amount ? ` · ${a.data.amount}` : ''}${a.data.acres ? ` · ${a.data.acres} ac` : ''}${a.data.note ? ` · ${ui.esc(a.data.note)}` : ''}${a.data.phiUntil ? ` · harvest after ${ui.esc(showDate(a.data.phiUntil))}` : ''}</span></span>
-        ${ctx.can('edit') ? `<button type="button" class="btn btn-danger" data-del-app="${ui.esc(a.id)}">Delete</button>` : ''}</li>`).join('')}</ul>` : '<p class="sub">No applications yet.</p>'}
-      ${ctx.can('edit') ? `<form id="appForm" novalidate><h3>Record an application</h3>${ui.fieldsHTML(applicationFields, { date: isoDay() }, { refs: await refOptions(ops, applicationFields) })}
-        <p class="hint">Takes the amount out of Supplies, and sets re-entry and pre-harvest reminders from a chemical's label.</p>
+      <p class="sub">Pesticide records must be kept 3 years (SD ARSD 12:56:07:01). Download a backup (More ▸ Backup) to keep them safe.</p>
+      ${apps.length ? `<ul class="rows plain">${apps.map(a => {
+        const parts = [
+          showDate(a.data.date), a.data.epa && `EPA ${a.data.epa}`, a.data.pest && `pest: ${a.data.pest}`,
+          a.data.amount && `${a.data.amount} used`, a.data.acres && `${a.data.acres} ac`,
+          Number.isFinite(a.data.ratePerAcre) && a.data.ratePerAcre > 0 && `${a.data.ratePerAcre}/ac`,
+          a.data.applicatorName && `by ${a.data.applicatorName}`,
+          [a.data.weatherTemp, a.data.weatherWind, a.data.weatherConditions].filter(Boolean).length && `weather: ${[a.data.weatherTemp && `${a.data.weatherTemp}°F`, a.data.weatherWind, a.data.weatherConditions].filter(Boolean).join(', ')}`,
+          a.data.note, a.data.phiUntil && `harvest after ${showDate(a.data.phiUntil)}`,
+        ].filter(Boolean);
+        return `<li><span><b>${ui.esc(products[a.data.productId] || 'Product')}</b> <span class="sub">${ui.esc(parts.join(' · '))}</span></span>
+        ${ctx.can('edit') ? `<button type="button" class="btn btn-danger" data-del-app="${ui.esc(a.id)}">Delete</button>` : ''}</li>`;
+      }).join('')}</ul>` : '<p class="sub">No applications yet.</p>'}
+      ${rupItems.length ? `<div class="note warn" role="note"><b>Restricted-use pesticides in your supplies:</b><ul>${rupItems.map(i => `<li><b>${ui.esc(i.name)}</b> — ${ui.esc(i.note[0])}</li>`).join('')}</ul></div>` : ''}
+      ${ctx.can('edit') ? `<form id="appForm" novalidate><h3>Record an application</h3>${ui.fieldsHTML(applicationFields, { date: isoDay(), applicatorName: ctx.farm.ownerName || '' }, { refs: await refOptions(ops, applicationFields) })}
+        <p class="hint">Takes the amount out of Supplies, sets re-entry and pre-harvest reminders from a chemical's label, and pulls the product's EPA number onto the record.</p>
         <div class="row"><button type="submit" class="btn btn-primary">Save application</button></div></form>` : ''}
     </section>
     <section class="card"><h2>Harvest</h2>

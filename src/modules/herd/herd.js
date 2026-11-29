@@ -87,8 +87,10 @@ export async function saveTreatment(ops, animal, input) {
   if (base.productId && !product) errors.productId = `That supply isn't in this operation.`;
   if (Object.keys(errors).length) throw fail('That treatment has problems.', errors);
 
-  const { meat } = withdrawalDays(product.data);
+  const { meat, milk } = withdrawalDays(product.data);
   const meatUntil = meat != null ? addDays(base.date, meat) : null;
+  // milk 0 means no hold (clears the same day), so only set a milk date when there are days to wait
+  const milkUntil = milk != null && milk > 0 ? addDays(base.date, milk) : null;
 
   // Take it out of stock (only when an amount was given).
   let stockId = null;
@@ -100,18 +102,27 @@ export async function saveTreatment(ops, animal, input) {
     stockId = stock.id;
   }
 
-  const treatment = await ops.put(TREATMENT, { ...base, animalId: animal.id, meatUntil, stockId, reminderId: null });
+  const treatment = await ops.put(TREATMENT, { ...base, animalId: animal.id, meatUntil, milkUntil, stockId, reminderId: null, milkReminderId: null });
 
-  // A reminder the day the animal clears withdrawal, linked back to the animal.
+  // A reminder the day the animal clears each withdrawal, linked back to the animal.
+  const patch = {};
   if (meatUntil) {
     const rem = await saveShared(ops, REMINDER, {
       title: `${animal.data.tag} clears meat withdrawal (${product.data.name})`,
       due: meatUntil, note: `Do not sell for slaughter before this date.`,
       source: 'herd', links: [{ type: ANIMAL, id: animal.id }],
     });
-    await ops.put(TREATMENT, { ...treatment.data, reminderId: rem.id }, { id: treatment.id });
-    treatment.data.reminderId = rem.id;
+    patch.reminderId = rem.id;
   }
+  if (milkUntil) {
+    const rem = await saveShared(ops, REMINDER, {
+      title: `${animal.data.tag} clears milk withdrawal (${product.data.name})`,
+      due: milkUntil, note: `Do not sell milk before this date.`,
+      source: 'herd', links: [{ type: ANIMAL, id: animal.id }],
+    });
+    patch.milkReminderId = rem.id;
+  }
+  if (Object.keys(patch).length) { await ops.put(TREATMENT, { ...treatment.data, ...patch }, { id: treatment.id }); Object.assign(treatment.data, patch); }
   return treatment;
 }
 
@@ -121,6 +132,7 @@ export async function removeTreatment(ops, id) {
   if (!t) return false;
   if (t.data.stockId) await ops.remove(STOCK, t.data.stockId);
   if (t.data.reminderId) await ops.remove(REMINDER, t.data.reminderId);
+  if (t.data.milkReminderId) await ops.remove(REMINDER, t.data.milkReminderId);
   return ops.remove(TREATMENT, id);
 }
 

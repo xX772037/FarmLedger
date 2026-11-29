@@ -63,6 +63,18 @@ Built on `Ranch-working`, in `src/modules/herd/` (`herd.js` is the logic, `index
 - **Herd health / symptom checker** — pick the signs you see and get a **ranked list of possible conditions** (never a single diagnosis), with red flags shown first and a "consult a veterinarian" warning on every screen. Condition details show signs, look-alikes, first-line treatment (doses shown only where the data gives one), supportive care, prevention, withdrawal notes, evidence and source links. **Log a treatment** from a condition runs the normal herd path (takes the drug from Supplies, sets the do-not-ship withdrawal reminder, records it on the animal). Plus a normal-vitals / calf-dehydration reference and a symptom-cluster triage view. All offline, from an embedded data file; medical content is used verbatim and never invented.
 - **Notes and photos** on any animal, via the shared panel.
 
+## Safety and legal records (audit fixes)
+
+An independent audit (food safety + South Dakota law) drove these:
+
+- **Milk withdrawals** — a treatment now sets a separate "do not sell milk" reminder alongside the meat "do not ship" one, whenever the product has a milk withdrawal.
+- **Restricted drugs** — catalog items can carry warnings shown on the catalog, the treatment form and the log-treatment screen. Baytril 100 is flagged Rx-only / extra-label prohibited; Meloxicam as not-FDA-approved (FARAD withdrawal, not label).
+- **Reportable diseases** — a pointer to the SD Animal Industry Board on the herd and symptom-checker screens; a reportable condition (e.g. anaplasmosis) shows a report-now banner before treatment.
+- **Vet warning + About/disclaimer** — a "consult a veterinarian" line on the herd home and treatment form, and an About & disclaimer screen (More ▸ About) covering on-device storage, catalog values being label-unverified, and record-keeping responsibility.
+- **Pesticide records (ARSD 12:56:07:01)** — the crop application form now captures target pest and applicator (required), auto rate-per-acre (editable), optional weather, and pulls the product's EPA number onto the record; a "keep 3 years" note and an RUP flag (e.g. Atrazine, confirm on label).
+
+Values that could not be verified against a current label are shown as "Check label" rather than guessed. Medical/label content is used verbatim and never invented.
+
 ## The crops module (fields)
 
 Built on `Farm-working`, in `src/modules/crops/` (`crops.js` is the logic, `index.js` the screens). It adds:

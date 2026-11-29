@@ -30,11 +30,20 @@ export const plantingFields = [
   { key: 'notes', label: 'Notes', type: 'textarea' },
 ];
 
+// South Dakota pesticide application records (ARSD 12:56:07:01) must capture date, location, crop,
+// product + EPA reg. no., amount, target pest and applicator (plus weather for aerial). Field and crop
+// come from the planting; the product's EPA number is pulled in on save.
 export const applicationFields = [
   { key: 'date', label: 'Date', type: 'date', required: true },
   { key: 'productId', label: 'Product from Supplies', type: 'ref', refType: PRODUCT, required: true, hint: 'Seed, fertilizer or chemical. Add it under Supplies first; re-entry and pre-harvest come from there.' },
+  { key: 'pest', label: 'Target pest', type: 'text', required: true, max: 80, hint: 'The weed, insect or disease treated — required on the record.' },
   { key: 'amount', label: 'Amount used', type: 'number', min: 0, max: 1e7, hint: 'In the unit the supply is counted in. Comes out of what you have on hand.' },
   { key: 'acres', label: 'Acres covered', type: 'number', min: 0, max: 1e6 },
+  { key: 'ratePerAcre', label: 'Rate per acre', type: 'number', min: 0, max: 1e7, hint: 'Filled in from amount ÷ acres — change it if the label rate differs.' },
+  { key: 'applicatorName', label: 'Applicator (who applied it)', type: 'text', required: true, max: 80 },
+  { key: 'weatherTemp', label: 'Temperature (°F)', type: 'number', min: -60, max: 140, hint: 'Weather is required for aerial application; good practice for all.' },
+  { key: 'weatherWind', label: 'Wind (speed & direction)', type: 'text', max: 40 },
+  { key: 'weatherConditions', label: 'Conditions', type: 'text', max: 80, hint: 'Like "clear, calm" or "overcast".' },
   { key: 'note', label: 'Note', type: 'text', max: 120, hint: 'Like "burndown", "V5 side-dress", "fungicide at tassel".' },
 ];
 
@@ -98,6 +107,11 @@ export async function saveApplication(ops, planting, input) {
   const where = field ? field.data.name : planting.data.crop;
   const reiUntil = reiDays != null ? addDays(base.date, reiDays) : null;
   const phiUntil = phiDays != null ? addDays(base.date, phiDays) : null;
+  // auto rate per acre (amount ÷ acres) unless the user gave one; keep the product's EPA no. on the record
+  if (!(Number.isFinite(base.ratePerAcre) && base.ratePerAcre > 0) && Number.isFinite(base.amount) && Number.isFinite(base.acres) && base.acres > 0) {
+    base.ratePerAcre = Math.round((base.amount / base.acres) * 1000) / 1000;
+  }
+  base.epa = product.data.epa || '';
 
   let stockId = null;
   if (Number.isFinite(base.amount) && base.amount > 0) {
