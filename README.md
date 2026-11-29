@@ -63,6 +63,17 @@ Built on `Ranch-working`, in `src/modules/herd/` (`herd.js` is the logic, `index
 - **Herd health / symptom checker** — pick the signs you see and get a **ranked list of possible conditions** (never a single diagnosis), with red flags shown first and a "consult a veterinarian" warning on every screen. Condition details show signs, look-alikes, first-line treatment (doses shown only where the data gives one), supportive care, prevention, withdrawal notes, evidence and source links. **Log a treatment** from a condition runs the normal herd path (takes the drug from Supplies, sets the do-not-ship withdrawal reminder, records it on the animal). Plus a normal-vitals / calf-dehydration reference and a symptom-cluster triage view. All offline, from an embedded data file; medical content is used verbatim and never invented.
 - **Notes and photos** on any animal, via the shared panel.
 
+## Hardening (stress-test fixes)
+
+From an independent stress test:
+
+- **One bad record can't blank a screen** — the Money list guards missing fields, and `render()` has an error boundary that shows a message for that screen instead of leaving the app stuck.
+- **No double-submit** — a form locks on first submit (button disabled) and a fast second click is dropped, so one tap = one treatment / sale / application; it re-enables as soon as you edit to retry.
+- **Stock can't go negative** — a treatment, application or stock-out above what's on hand is refused ("Only X on hand").
+- **Safer restore** — a backup is validated field-by-field and rejected if damaged; a restore that fails part-way rolls back to your previous records.
+- **Photo size limit** (reject over 10 MB before decoding) and a **Content-Security-Policy** meta tag.
+- **Banamine milk withdrawal** filled in (2 days, UW-Extension); EPA numbers for catalog chemicals left blank where not verifiable.
+
 ## Safety and legal records (audit fixes)
 
 An independent audit (food safety + South Dakota law) drove these:

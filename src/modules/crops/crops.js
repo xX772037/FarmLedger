@@ -8,6 +8,7 @@ import { normalize, validate } from '../../core/schema.js';
 import { save as saveShared, PRODUCT, LAND, STOCK, REMINDER, MONEY, CONTACT } from '../../core/entities.js';
 import { INCOME } from '../../core/money.js';
 import { addDays, showDate } from '../../core/dates.js';
+import { onHand } from '../../core/inventory.js';
 
 export const PLANTING = 'planting';
 export const APPLICATION = 'application';
@@ -115,6 +116,8 @@ export async function saveApplication(ops, planting, input) {
 
   let stockId = null;
   if (Number.isFinite(base.amount) && base.amount > 0) {
+    const have = onHand((await ops.list(STOCK)).map(s => s.data))[base.productId] ?? 0;
+    if (base.amount > have + 1e-9) throw fail('That application has problems.', { amount: `Only ${Math.round(have * 10000) / 10000} on hand.` });
     const stock = await saveShared(ops, STOCK, {
       productId: base.productId, date: base.date, direction: 'out', qty: base.amount,
       note: `${product.data.name} on ${where}${base.note ? ` — ${base.note}` : ''}`,

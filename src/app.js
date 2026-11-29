@@ -25,6 +25,30 @@ const app = document.getElementById('app');
 const nav = document.getElementById('nav');
 let store;
 
+// Guard every form against double-submit (stress-test fix): the first submit locks the form and
+// disables its submit button; a second one (fast double-click, or Enter) is dropped synchronously
+// until the save settles, so one click = one record. Runs in the capture phase, before any handler.
+document.addEventListener('submit', e => {
+  const form = e.target;
+  if (!(form instanceof HTMLFormElement)) return;
+  if (form.dataset.busy) { e.preventDefault(); e.stopImmediatePropagation(); return; } // drop the 2nd of a double-click
+  form.dataset.busy = '1';
+  const btn = form.querySelector('[type="submit"]');
+  if (btn) btn.disabled = true;
+  const release = () => {
+    if (!form.dataset.busy) return;
+    delete form.dataset.busy;
+    if (btn && btn.isConnected) btn.disabled = false;
+    form.removeEventListener('input', release);
+    form.removeEventListener('change', release);
+  };
+  // re-enable as soon as the person edits the form (e.g. to fix a validation error and retry),
+  // or after a short fallback; a true double-click has no edit between the two clicks, so it stays blocked
+  form.addEventListener('input', release);
+  form.addEventListener('change', release);
+  setTimeout(release, 2000);
+}, true);
+
 // ---------------------------------------------------------------- routing
 
 const navigate = path => { if (location.hash !== `#${path}`) location.hash = path; else render(); };
@@ -39,7 +63,12 @@ const SHARED = {
   money: { type: MONEY, lead: 'Money in and out for the whole operation. Only owners see this.', add: 'Add money in or out', empty: 'No money entries yet.', perm: 'money' },
 };
 
-async function render() {
+// Serialize renders so rapid navigation can't interleave and leave a stale screen (stress-test fix):
+// each render waits for the previous one to finish, so the last navigation always wins.
+let _renderChain = Promise.resolve();
+function render() { _renderChain = _renderChain.then(_render, _render); return _renderChain; }
+
+async function _render() {
   const farmRec = await getFarm(store);
   const farm = farmRec?.data || null;
   const path = currentPath();
@@ -50,21 +79,30 @@ async function render() {
   const role = currentRole();
   const ctx = { store: ops, farm, opId: farmRec?.id, role, can: action => can(role, action), navigate, ui };
   renderNav(farm, path);
-  if (first === 'setup') await setupView(second === 'new' && !!farm);
-  else if (path === '/') await homeView(ctx);
-  else if (first === 'more') moreView(ctx);
-  else if (first === 'about') aboutView();
-  else if (SHARED[first] && (!SHARED[first].perm || ctx.can(SHARED[first].perm))) {
-    if (!second) await sharedListView(first, ctx);
-    else await sharedEditView(first, second === 'new' ? null : decodeURIComponent(second), ctx);
-  }
-  else if (first === 'farm') await farmView(ctx, farmRec.id);
-  else if (first === 'people') await peopleView(ctx);
-  else if (first === 'backup') await backupView(ctx);
-  else {
-    const mod = moduleByRoute(first);
-    if (mod && modulesFor(farm).includes(mod)) await moduleView(mod, ctx, path.split('/').slice(2));
-    else return navigate('/');
+  // Error boundary: one bad record (e.g. a damaged backup) shows a message for that screen,
+  // never leaves the app stuck on "Loading…" or crashes the whole app.
+  try {
+    if (first === 'setup') await setupView(second === 'new' && !!farm);
+    else if (path === '/') await homeView(ctx);
+    else if (first === 'more') moreView(ctx);
+    else if (first === 'about') aboutView();
+    else if (SHARED[first] && (!SHARED[first].perm || ctx.can(SHARED[first].perm))) {
+      if (!second) await sharedListView(first, ctx);
+      else await sharedEditView(first, second === 'new' ? null : decodeURIComponent(second), ctx);
+    }
+    else if (first === 'farm') await farmView(ctx, farmRec.id);
+    else if (first === 'people') await peopleView(ctx);
+    else if (first === 'backup') await backupView(ctx);
+    else {
+      const mod = moduleByRoute(first);
+      if (mod && modulesFor(farm).includes(mod)) await moduleView(mod, ctx, path.split('/').slice(2));
+      else return navigate('/');
+    }
+  } catch (err) {
+    console.error('Screen failed to render', err);
+    app.innerHTML = `<div><h1>This screen hit a problem</h1>
+      <p class="note warn">Something in your records stopped this screen from loading${err && err.message ? ` (${esc(err.message)})` : ''}. Your other records are safe.</p>
+      <p class="row"><a class="btn" href="#/">Go home</a><a class="btn" href="#/backup">Backup / restore</a></p></div>`;
   }
   const h1 = app.querySelector('h1');
   if (h1) { h1.tabIndex = -1; h1.focus({ preventScroll: true }); }
@@ -241,15 +279,17 @@ async function sharedListView(route, ctx) {
   const records = await ops.list(cfg.type);
   let body;
   if (cfg.type === MONEY) {
-    const years = [...new Set([String(new Date().getFullYear()), ...records.map(r => r.data.date.slice(0, 4))])].sort().reverse();
+    // guard against a damaged record (missing date/note) so one bad entry can't blank the screen
+    const recDate = r => String(r.data.date || '');
+    const years = [...new Set([String(new Date().getFullYear()), ...records.map(r => recDate(r).slice(0, 4)).filter(Boolean)])].sort().reverse();
     const year = sessionStorage.getItem('moneyYear') && years.includes(sessionStorage.getItem('moneyYear')) ? sessionStorage.getItem('moneyYear') : years[0];
-    const inYear = records.filter(r => r.data.date.startsWith(`${year}-`)).sort((a, b) => (a.data.date < b.data.date ? 1 : -1));
+    const inYear = records.filter(r => recDate(r).startsWith(`${year}-`)).sort((a, b) => (recDate(a) < recDate(b) ? 1 : -1));
     const sum = yearSummary(inYear.map(r => r.data), year);
     body = `<label class="field switcher"><span>Year</span><select id="year">${years.map(y => `<option${y === year ? ' selected' : ''}>${y}</option>`).join('')}</select></label>
       <section class="card"><h2>${esc(year)} totals</h2><dl class="totals">
         <div><dt>Money in</dt><dd>${formatCents(sum.income)}</dd></div><div><dt>Money out</dt><dd>${formatCents(sum.expense)}</dd></div>
         <div class="net"><dt>Net</dt><dd>${formatCents(sum.net)}</dd></div></dl></section>
-      ${ui.listHTML(inYear.map(r => ({ href: `#/money/${encodeURIComponent(r.id)}`, title: `${r.data.direction === INCOME ? '+' : '−'}${formatCents(r.data.cents)} · ${r.data.category}`, detail: [showDate(r.data.date), r.data.note.split('\n')[0]].filter(Boolean).join(' · ') })), `No money entries in ${year}.`)}`;
+      ${ui.listHTML(inYear.map(r => ({ href: `#/money/${encodeURIComponent(r.id)}`, title: `${r.data.direction === INCOME ? '+' : '−'}${formatCents(r.data.cents)} · ${r.data.category || ''}`, detail: [showDate(recDate(r)), String(r.data.note || '').split('\n')[0]].filter(Boolean).join(' · ') })), `No money entries in ${year}.`)}`;
   } else if (cfg.type === PRODUCT) {
     const have = onHand((await ops.list(STOCK)).map(s => s.data));
     const unit = u => ENTITIES[PRODUCT].fields[2].options.find(([v]) => v === u)?.[1] || u;

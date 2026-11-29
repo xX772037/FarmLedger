@@ -125,8 +125,13 @@ export { formatCents, showDate };
 // ---------------------------------------------------------------- notes and photos on any record
 
 /** Shrink a photo to at most 1600 px on its long side, as a JPEG data URL (keeps storage and backups small). */
+export const MAX_PHOTO_BYTES = 10 * 1024 * 1024; // reject very large files before decoding (low-memory phones)
 export function readPhoto(file, maxSide = 1600) {
   return new Promise((resolve, reject) => {
+    if (file && file.size > MAX_PHOTO_BYTES) {
+      reject(new Error(`That photo is too big (${Math.round(file.size / 1024 / 1024)} MB). Please use one under 10 MB.`));
+      return;
+    }
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {

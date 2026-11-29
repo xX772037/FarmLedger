@@ -183,7 +183,7 @@ async function plantingPage(el, ctx, id, sub) {
         <div class="row"><button type="submit" class="btn btn-primary">Save application</button></div></form>` : ''}
     </section>
     <section class="card"><h2>Harvest</h2>
-      ${harvests.length ? `<ul class="rows plain">${harvests.map(h => `<li><span><b>${h.data.yieldAmount} ${ui.esc(h.data.unit)}</b>
+      ${harvests.length ? `<ul class="rows plain">${harvests.map(h => `<li><span><b>${ui.esc(h.data.yieldAmount)} ${ui.esc(h.data.unit)}</b>
         <span class="sub">${ui.esc(showDate(h.data.date))}${h.data.moisture ? ` · ${h.data.moisture}% moisture` : ''}${d.acres ? ` · ${Math.round((h.data.yieldAmount / d.acres) * 10) / 10}/ac` : ''}</span></span>
         ${ctx.can('edit') ? `<button type="button" class="btn btn-danger" data-del-harvest="${ui.esc(h.id)}">Delete</button>` : ''}</li>`).join('')}</ul>` : '<p class="sub">Not harvested yet.</p>'}
       ${ctx.can('edit') ? `<form id="harvestForm" novalidate><h3>Record harvest</h3>${ui.fieldsHTML(harvestFields, { date: isoDay() })}<div class="row"><button type="submit" class="btn btn-primary">Save harvest</button></div></form>` : ''}

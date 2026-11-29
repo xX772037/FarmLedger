@@ -87,7 +87,6 @@ test('an application from Supplies sets a re-entry reminder shown on Today', asy
 
   await page.getByLabel('Product from Supplies').selectOption({ label: 'Roundup PowerMAX' });
   await page.getByLabel('Target pest').fill('waterhemp');
-  await page.getByLabel('Amount used (optional)').fill('40');
   await page.getByLabel('Note (optional)').fill('burndown');
   await page.getByRole('button', { name: 'Save application' }).click();
   await expect(page.getByText('In re-entry.', { exact: false })).toBeVisible();
@@ -180,6 +179,12 @@ test('Fix 3: a pesticide application records pest, applicator, rate/acre, EPA an
   await page.getByLabel('Re-entry interval, hours (optional)').fill('24');
   await page.getByLabel('EPA Reg. No. (optional)').fill('100-816');
   await page.getByRole('button', { name: 'Save' }).click();
+  // stock it so the application (which deducts stock) isn't refused
+  await page.getByRole('link', { name: /Dual II Magnum/ }).click();
+  const stock = page.locator('#stockForm');
+  await stock.getByLabel('In or out').selectOption('in');
+  await stock.getByLabel('Amount').fill('500');
+  await stock.getByRole('button', { name: 'Save' }).click();
 
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Crops' }).click();
   await page.getByRole('link', { name: 'Add a planting' }).click();

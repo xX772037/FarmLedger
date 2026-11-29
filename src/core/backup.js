@@ -3,8 +3,25 @@
 // Files from older versions are upgraded when restored (migrate.js).
 
 import { DATA_VERSION, migrate } from './migrate.js';
+import { isIsoDate } from './schema.js';
 
 export const BACKUP_FORMAT = 2;
+
+// Required fields (and their kinds) per record type, so a damaged backup is rejected before it can
+// replace good data. 's' = non-empty string, 'date' = ISO date, 'n' = finite number. Types not listed
+// (and fields not listed) pass — this rejects clear corruption, not every possible oddity.
+const RECORD_RULES = {
+  farm: { name: 's' }, person: { name: 's', role: 's' }, animal: { tag: 's' },
+  land: { name: 's' }, product: { name: 's', kind: 's' }, contact: { name: 's' },
+  money: { date: 'date', cents: 'n', direction: 's' }, reminder: { title: 's', due: 'date' },
+  note: { date: 'date' }, weight: { animalId: 's', date: 'date', lb: 'n' },
+  treatment: { animalId: 's', date: 'date' }, stock: { productId: 's', date: 'date', direction: 's', qty: 'n' },
+  planting: { fieldId: 's', crop: 's', year: 'n' }, application: { productId: 's', date: 'date' },
+  harvest: { plantingId: 's', date: 'date', yieldAmount: 'n' },
+};
+const fieldOk = (kind, v) => (kind === 's' ? typeof v === 'string' && v.trim() !== ''
+  : kind === 'n' ? typeof v === 'number' && Number.isFinite(v)
+  : kind === 'date' ? typeof v === 'string' && isIsoDate(v) : true);
 
 export async function makeBackup(store, { now = new Date() } = {}) {
   return {
@@ -32,6 +49,15 @@ export function parseBackup(text) {
     if (!r || typeof r.id !== 'string' || typeof r.type !== 'string' || typeof r.version !== 'number' || !r.data || typeof r.data !== 'object') {
       throw new Error('This backup is damaged: a record is missing its id, type or data.');
     }
+    // deleted records are kept as tombstones and aren't shown, so don't hold them to the field rules
+    const rules = r.deleted ? null : RECORD_RULES[r.type];
+    if (rules) {
+      for (const [key, kind] of Object.entries(rules)) {
+        if (!fieldOk(kind, r.data[key])) {
+          throw new Error(`This backup is damaged: a ${r.type} record has a bad or missing "${key}".`);
+        }
+      }
+    }
   }
   const opId = b.format === 1 ? b.farmId : b.currentOpId;
   if (opId && !b.records.some(r => r.id === opId && r.type === 'farm')) throw new Error('This backup is damaged: its farm profile is missing.');
@@ -41,11 +67,24 @@ export function parseBackup(text) {
 /** The operations (farm names) in a parsed backup, for the "restore this?" question. */
 export const backupOperations = b => b.records.filter(r => r.type === 'farm' && !r.deleted).map(r => r.data.name);
 
-/** Replace what is on this device with the backup, then bring it up to date. */
+/** Replace what is on this device with the backup, then bring it up to date.
+ *  Takes a snapshot of the current data first and puts it back if the restore fails part-way,
+ *  so a damaged backup can never leave the device half-restored. */
 export async function restoreBackup(store, b) {
   const meta = b.format === 1
     ? { farmId: b.farmId ?? null, dataVersion: 1 }
     : { currentOpId: b.currentOpId ?? null, dataVersion: b.dataVersion || DATA_VERSION };
-  await store.replaceAll(b.records, meta);
-  await migrate(store);
+  const prevRecords = await store.allRecords();
+  const prevMeta = {};
+  for (const k of ['dataVersion', 'currentOpId', 'farmId']) {
+    const v = await store.getMeta(k, undefined);
+    if (v !== undefined) prevMeta[k] = v;
+  }
+  try {
+    await store.replaceAll(b.records, meta);
+    await migrate(store);
+  } catch (err) {
+    await store.replaceAll(prevRecords, prevMeta); // roll back to what was there before
+    throw new Error('Restore failed, so your previous records were put back. The backup may be damaged.');
+  }
 }

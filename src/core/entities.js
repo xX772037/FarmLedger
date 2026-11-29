@@ -6,6 +6,7 @@
 import { normalize, validate } from './schema.js';
 import { CATEGORIES, INCOME, EXPENSE } from './money.js';
 import { cleanLinks } from './links.js';
+import { onHand } from './inventory.js';
 
 export const LAND = 'land';
 export const CONTACT = 'contact';
@@ -114,7 +115,7 @@ export const ENTITIES = {
       { key: 'text', label: 'Note', type: 'textarea' },
     ],
     check: (d, extra) => (!d.text && !extra?.photo ? { text: 'Type a note or add a photo.' } : {}),
-    label: d => d.text.split('\n')[0].slice(0, 60) || 'Photo',
+    label: d => String(d.text || '').split('\n')[0].slice(0, 60) || 'Photo',
   },
 };
 
@@ -144,6 +145,11 @@ export async function save(ops, type, input, id) {
   }
   for (const l of data.links || []) {
     if (!(await ops.get(l.type, l.id))) { errors.links = 'A linked record isn\'t in this operation.'; break; }
+  }
+  // stock can't go below zero: an "out" must not exceed what's on hand (ignoring this record when editing)
+  if (type === STOCK && data.direction === 'out' && Number.isFinite(data.qty) && data.qty > 0) {
+    const have = onHand((await ops.list(STOCK)).filter(s => s.id !== id).map(s => s.data))[data.productId] ?? 0;
+    if (data.qty > have + 1e-9) errors.qty = `Only ${Math.round(have * 10000) / 10000} on hand.`;
   }
   if (Object.keys(errors).length) throw Object.assign(new Error(`That ${ENTITIES[type].one} has problems.`), { fields: errors });
   return ops.put(type, data, { id });

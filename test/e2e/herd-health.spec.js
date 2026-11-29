@@ -84,7 +84,6 @@ test('log a treatment from a condition: it sets the do-not-ship withdrawal remin
   await expect(page.getByText('Signs observed')).toBeVisible();
   await page.getByLabel('Animal', { exact: true }).selectOption({ label: '601' });
   await page.getByLabel('Drug given (from Supplies)').selectOption({ label: 'Draxxin' });
-  await page.getByLabel('Amount given (optional)').fill('15');
   await page.getByRole('button', { name: 'Save treatment' }).click();
 
   // lands on the animal, now in withdrawal
