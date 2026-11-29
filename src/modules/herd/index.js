@@ -410,6 +410,7 @@ async function animalPage(el, ctx, id, sub) {
     await ops.put(ANIMAL, { ...d, status: 'died', soldOn: isoDay() }, { id }); animalPage(el, ctx, id);
   }));
   el.querySelector('#delAnimal')?.addEventListener('click', e => ui.confirmClick(e.currentTarget, 'Tap again to delete', async () => {
+    await ctx.snapshot?.('Before deleting an animal');
     await ops.remove(ANIMAL, id); ctx.navigate('/herd');
   }));
 }

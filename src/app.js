@@ -7,7 +7,10 @@ import { idbBackend } from './core/db.js';
 import { createStore, scope } from './core/store.js';
 import { migrate } from './core/migrate.js';
 import { getFarm, saveFarm, createOperation, listOperations, switchOperation, removeOperation, emptyFarm, US_STATES, ROLES, PERSON, savePerson, removePerson } from './core/farm.js';
-import { makeBackup, backupFileName, parseBackup, restoreBackup, backupOperations } from './core/backup.js';
+import { makeBackup, backupFileName, parseBackup, restoreBackup, backupOperations, recordProblem } from './core/backup.js';
+import { saveSnapshot, listSnapshots, restoreSnapshot, backupOverdue } from './core/snapshots.js';
+import { logError, getErrorLog, clearErrorLog } from './core/errorlog.js';
+import { VERSION } from './core/version.js';
 import { modulesFor, moduleByRoute, ready } from './core/modules.js';
 import { accountStatus } from './core/account.js';
 import { can, currentRole } from './core/permissions.js';
@@ -77,7 +80,7 @@ async function _render() {
   if (farm && path === '/setup') return navigate('/');
   const ops = farm ? scope(store, farmRec.id) : null;
   const role = currentRole();
-  const ctx = { store: ops, farm, opId: farmRec?.id, role, can: action => can(role, action), navigate, ui };
+  const ctx = { store: ops, farm, opId: farmRec?.id, role, can: action => can(role, action), navigate, ui, snapshot: label => saveSnapshot(store, label) };
   renderNav(farm, path);
   // Error boundary: one bad record (e.g. a damaged backup) shows a message for that screen,
   // never leaves the app stuck on "Loading…" or crashes the whole app.
@@ -85,7 +88,10 @@ async function _render() {
     if (first === 'setup') await setupView(second === 'new' && !!farm);
     else if (path === '/') await homeView(ctx);
     else if (first === 'more') moreView(ctx);
-    else if (first === 'about') aboutView();
+    else if (first === 'about') await aboutView(ctx);
+    else if (first === 'snapshots') await snapshotsView(ctx);
+    else if (first === 'review') await reviewView(ctx);
+    else if (first === 'errorlog') await errorLogView(ctx);
     else if (SHARED[first] && (!SHARED[first].perm || ctx.can(SHARED[first].perm))) {
       if (!second) await sharedListView(first, ctx);
       else await sharedEditView(first, second === 'new' ? null : decodeURIComponent(second), ctx);
@@ -100,9 +106,10 @@ async function _render() {
     }
   } catch (err) {
     console.error('Screen failed to render', err);
+    logError(store, path, err && err.message);
     app.innerHTML = `<div><h1>This screen hit a problem</h1>
       <p class="note warn">Something in your records stopped this screen from loading${err && err.message ? ` (${esc(err.message)})` : ''}. Your other records are safe.</p>
-      <p class="row"><a class="btn" href="#/">Go home</a><a class="btn" href="#/backup">Backup / restore</a></p></div>`;
+      <p class="row"><a class="btn" href="#/">Go home</a><a class="btn" href="#/backup">Backup / restore</a><a class="btn" href="#/errorlog">Error log</a></p></div>`;
   }
   const h1 = app.querySelector('h1');
   if (h1) { h1.tabIndex = -1; h1.focus({ preventScroll: true }); }
@@ -176,8 +183,15 @@ function wireRestore() {
   });
   app.querySelector('#restoreGo').addEventListener('click', e => confirmClick(e.currentTarget, 'Tap again to replace', async () => {
     if (!pending) return;
-    await restoreBackup(store, pending);
-    navigate('/');
+    try {
+      await saveSnapshot(store, 'Before restoring a backup'); // automatic safety copy first
+      await restoreBackup(store, pending);
+      navigate('/');
+    } catch (x) {
+      logError(store, 'restore', x.message);
+      const err = app.querySelector('#restoreError');
+      if (err) { err.textContent = x.message; err.hidden = false; }
+    }
   }));
 }
 
@@ -213,8 +227,13 @@ async function homeView(ctx) {
   const item = (r, cls) => `<li class="${cls}"><span><b>${esc(r.data.title)}</b><span class="sub"> · ${cls === 'overdue' ? 'was due ' : ''}${esc(showDate(r.data.due))}</span></span>
       <button type="button" class="btn" data-done="${esc(r.id)}" aria-label="Mark done: ${esc(r.data.title)}">Done</button></li>`;
   const anything = due.overdue.length + due.today.length + due.soon.length + extra.length;
+  const lastBackup = await store.getVault('lastBackupAt', null);
+  const backupDays = lastBackup ? Math.floor((Date.now() - new Date(lastBackup).getTime()) / 86400000) : null;
+  const backupDue = backupOverdue(lastBackup);
   app.innerHTML = `<div><h1>${esc(farm.name)}</h1><p class="lead">${esc(farm.ownerName)}${where ? ` · ${esc(where)}` : ''}</p>
       ${operations.length > 1 ? `<label class="field switcher"><span>Operation</span><select id="opSwitch">${operations.map(o => `<option value="${esc(o.id)}"${o.id === ctx.opId ? ' selected' : ''}>${esc(o.data.name)}</option>`).join('')}</select></label>` : ''}</div>
+    ${reviewCount ? `<p class="note warn no-print"><a href="#/review">${reviewCount} record${reviewCount === 1 ? '' : 's'} need review</a> — hidden from your lists because of a problem.</p>` : ''}
+    ${backupDue ? `<p class="note warn no-print">${lastBackup ? `Last backup: ${esc(new Date(lastBackup).toLocaleDateString())} (${backupDays} days ago).` : 'You haven’t backed up yet.'} <a href="#/backup">Back up now</a></p>` : ''}
     <section class="card" aria-labelledby="todayTitle"><h2 id="todayTitle">Today</h2>
       ${anything ? `<ul class="today">
           ${due.overdue.map(r => item(r, 'overdue')).join('')}${due.today.map(r => item(r, 'due')).join('')}${due.soon.map(r => item(r, 'soon')).join('')}
@@ -247,15 +266,63 @@ function moreView(ctx) {
     ['/people', 'People', 'Who works here, and who sees records'],
     ['/farm', 'Farm', 'Your farm profile and operations'],
     ['/backup', 'Backup', 'Download or restore your records'],
+    ['/snapshots', 'Snapshots', 'Automatic safety copies — undo a bad change'],
+    ...(store && reviewCount ? [['/review', `Needs review (${reviewCount})`, 'Records with a problem, hidden from your lists']] : []),
+    ['/errorlog', 'Error log', 'Recent problems on this device'],
     ['/about', 'About & disclaimer', 'How your records are kept, and what this app is not'],
   ];
   app.innerHTML = `<h1>More</h1><nav aria-label="More"><ul class="tiles">${tiles.map(([href, title, sub]) => `<li><a href="#${href}"><b>${esc(title)}</b><span class="sub">${esc(sub)}</span></a></li>`).join('')}</ul></nav>`;
 }
+const reviewCountOf = () => store.quarantineList().length;
+let reviewCount = 0;
+
+// Automatic snapshots list (robustness round 2): restore the device to a saved safety copy.
+async function snapshotsView(ctx) {
+  const snaps = await listSnapshots(store);
+  app.innerHTML = `<div><p class="no-print"><a href="#/more">← More</a></p><h1>Snapshots</h1>
+      <p class="lead">Automatic safety copies, saved before anything that replaces or deletes records. The newest few are kept, on this device only.</p></div>
+    ${snaps.length ? `<ul class="people">${snaps.map(s => `<li><div class="who"><b>${esc(s.label)}</b><span class="sub">${esc(new Date(s.ts).toLocaleString())} · ${s.count} record${s.count === 1 ? '' : 's'}</span></div>
+        <button type="button" class="btn btn-danger" data-restore="${esc(s.ts)}">Restore this</button></li>`).join('')}</ul>`
+      : '<p class="note">No snapshots yet. One is saved automatically before a restore or a delete.</p>'}`;
+  app.querySelectorAll('[data-restore]').forEach(b => b.addEventListener('click', e => confirmClick(e.currentTarget, 'Tap again to replace everything', async () => {
+    await saveSnapshot(store, 'Before restoring a snapshot');
+    await restoreSnapshot(store, b.dataset.restore);
+    navigate('/');
+  })));
+}
+
+// Needs review (robustness round 2): records that failed validation, hidden from normal lists.
+async function reviewView(ctx) {
+  const bad = store.quarantineList();
+  app.innerHTML = `<div><p class="no-print"><a href="#/more">← More</a></p><h1>Needs review</h1>
+      <p class="lead">These records have a problem and are hidden from your lists so they can't break a screen. Delete one, or restore a snapshot (More ▸ Snapshots) to recover good data.</p></div>
+    ${bad.length ? `<ul class="people">${bad.map(({ record, problem }) => `<li><div class="who"><b>${esc(record.type)}</b> <span class="sub">${esc(problem)}</span><span class="sub">id ${esc(String(record.id).slice(0, 8))}</span></div>
+        <button type="button" class="btn btn-danger" data-del="${esc(record.id)}" data-type="${esc(record.type)}">Delete</button></li>`).join('')}</ul>`
+      : '<p class="note">Nothing needs review. 🎉</p>'}`;
+  app.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', e => confirmClick(e.currentTarget, 'Tap again to delete', async () => {
+    await store.remove(b.dataset.type, b.dataset.del);
+    reviewCount = reviewCountOf();
+    reviewView(ctx);
+  })));
+}
+
+// On-device error log (robustness round 2): the last ~20 problems, local only.
+async function errorLogView() {
+  const log = await getErrorLog(store);
+  app.innerHTML = `<div><p class="no-print"><a href="#/more">← More</a></p><h1>Error log</h1>
+      <p class="lead">The last problems on this device. Local only — never sent anywhere. Useful for a bug report.</p></div>
+    ${log.length ? `<ul class="rows plain">${log.map(e => `<li><span><b>${esc(e.screen || '—')}</b> <span class="sub">${esc(new Date(e.at).toLocaleString())}</span><span class="sub">${esc(e.message)}</span></span></li>`).join('')}</ul>
+      <div class="row"><button type="button" class="btn" id="clearLog">Clear the log</button></div>`
+      : '<p class="note">No errors logged. 🎉</p>'}`;
+  app.querySelector('#clearLog')?.addEventListener('click', async () => { await clearErrorLog(store); errorLogView(); });
+}
 
 // About / disclaimer (audit Fix 5). Static text only — no accounts, tracking or network calls.
-function aboutView() {
+async function aboutView(ctx) {
+  const reviews = store.quarantineList().length;
   app.innerHTML = `<div><p class="no-print"><a href="#/more">← More</a></p><h1>About &amp; disclaimer</h1>
-      <p class="lead">General information only. Please read this.</p></div>
+      <p class="lead">FarmLedger v${esc(VERSION)} · General information only. Please read this.</p></div>
+    ${reviews ? `<p class="note warn"><a href="#/review">${reviews} record${reviews === 1 ? '' : 's'} need review</a> — hidden from your lists because of a problem.</p>` : ''}
     <section class="card"><h2>Your records</h2>
       <p>Your records stay on this device and are never sent to a server. Back them up (More ▸ Backup) and keep the file safe — if you lose the device, un-backed-up records are gone.</p>
       <p>This site is hosted on GitHub Pages, which may log basic visit information (like your IP address). The app itself makes no network calls and has no accounts or tracking.</p></section>
@@ -379,7 +446,7 @@ async function farmView(ctx, opId) {
   });
   app.querySelectorAll('[data-switch]').forEach(b => b.addEventListener('click', async () => { await switchOperation(store, b.dataset.switch); navigate('/'); }));
   app.querySelectorAll('[data-remove-op]').forEach(b => b.addEventListener('click', () => confirmClick(b, 'Tap again: removes all its records', async () => {
-    try { await removeOperation(store, b.dataset.removeOp); render(); }
+    try { await saveSnapshot(store, 'Before deleting an operation'); await removeOperation(store, b.dataset.removeOp); render(); }
     catch (err) { const out = app.querySelector('#opError'); out.textContent = err.message; out.hidden = false; }
   })));
 }
@@ -420,20 +487,42 @@ async function peopleView(ctx) {
 
 async function backupView(ctx) {
   const status = accountStatus({ persistent: store.persistent, pending: await store.pendingChanges() });
+  const lastBackup = await store.getVault('lastBackupAt', null);
+  const storageNote = await storageWarning();
   app.innerHTML = `<div><h1>Backup</h1><p class="lead">${esc(status.text)}</p></div>
+    ${storageNote}
     <section class="card" aria-labelledby="dlTitle"><h2 id="dlTitle">Download a backup</h2>
       <p>One file with everything on this device, every operation included. Keep it somewhere safe, like your email or a USB stick.</p>
+      <p class="sub">${lastBackup ? `Last backup: ${esc(new Date(lastBackup).toLocaleDateString())}.` : 'No backup downloaded yet.'}</p>
       <div class="row"><button type="button" class="btn btn-primary btn-big" id="download">Download backup</button></div>
     </section>
-    ${restoreSection('Replaces everything on this device with what is in the file. Use it on a new phone, or after losing one.')}`;
+    <p class="no-print"><a href="#/snapshots">Automatic snapshots</a> keep a safety copy before any restore or delete.</p>
+    ${restoreSection('Replaces everything on this device with what is in the file. Use it on a new phone, or after losing one. A snapshot is saved first.')}`;
   app.querySelector('#download').addEventListener('click', async () => {
-    const backup = await makeBackup(store);
-    const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 1)], { type: 'application/json' }));
-    const a = Object.assign(document.createElement('a'), { href: url, download: backupFileName(ctx.farm.name) });
-    document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    try {
+      const backup = await makeBackup(store);
+      const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 1)], { type: 'application/json' }));
+      const a = Object.assign(document.createElement('a'), { href: url, download: backupFileName(ctx.farm.name) });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      await store.setVault('lastBackupAt', new Date().toISOString());
+      await saveSnapshot(store, 'Manual backup'); // keep the recent backups on-device too
+      const sub = app.querySelector('#dlTitle')?.closest('.card')?.querySelector('.sub');
+      if (sub) sub.textContent = `Last backup: ${new Date().toLocaleDateString()}.`;
+    } catch (x) { logError(store, 'backup', x.message); }
   });
   wireRestore();
+}
+
+/** A storage-quota warning when the device is getting full (round 2). Empty string when it's fine. */
+async function storageWarning() {
+  try {
+    const est = await navigator.storage?.estimate?.();
+    if (est && est.quota && est.usage / est.quota > 0.85) {
+      return `<p class="note warn">This device's storage is almost full. Download a backup now, and remove old photos you don't need, so new records can be saved.</p>`;
+    }
+  } catch { /* estimate not supported — skip */ }
+  return '';
 }
 
 async function moduleView(mod, ctx, rest) {
@@ -452,7 +541,12 @@ if ('serviceWorker' in navigator && window.top === window && (location.protocol 
   store = createStore(await idbBackend());
   try { await migrate(store); }
   catch (err) { app.innerHTML = `<h1>FarmLedger</h1><p class="note warn">${esc(err.message)}</p>`; return; }
+  // hide any records that fail validation so one bad record can't crash a screen; list them under "Needs review"
+  try { await store.loadQuarantine(recordProblem); reviewCount = store.quarantineList().length; } catch { /* never block startup on this */ }
   try { await navigator.storage?.persist?.(); } catch { /* the browser decides */ }
+  // record uncaught problems to the on-device error log (no server, local only)
+  addEventListener('error', e => logError(store, 'window', e.message));
+  addEventListener('unhandledrejection', e => logError(store, 'promise', e.reason?.message || String(e.reason)));
   addEventListener('hashchange', render);
   await render();
 })();

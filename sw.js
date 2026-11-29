@@ -6,7 +6,7 @@ const SHELL = [
   'src/app.js',
   'src/core/account.js', 'src/core/backup.js', 'src/core/dates.js', 'src/core/db.js', 'src/core/entities.js', 'src/core/farm.js', 'src/core/ids.js',
   'src/core/inventory.js', 'src/core/links.js', 'src/core/migrate.js', 'src/core/modules.js', 'src/core/money.js', 'src/core/permissions.js',
-  'src/core/reminders.js', 'src/core/schema.js', 'src/core/store.js', 'src/core/ui.js',
+  'src/core/errorlog.js', 'src/core/reminders.js', 'src/core/schema.js', 'src/core/snapshots.js', 'src/core/store.js', 'src/core/ui.js', 'src/core/version.js',
   'src/modules/crops/catalog.js', 'src/modules/crops/crops.js', 'src/modules/crops/index.js', 'src/modules/herd/catalog.js', 'src/modules/herd/health-data.js', 'src/modules/herd/health.js', 'src/modules/herd/herd.js', 'src/modules/herd/index.js',
 ];
 

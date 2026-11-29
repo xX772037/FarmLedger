@@ -23,6 +23,21 @@ const fieldOk = (kind, v) => (kind === 's' ? typeof v === 'string' && v.trim() !
   : kind === 'n' ? typeof v === 'number' && Number.isFinite(v)
   : kind === 'date' ? typeof v === 'string' && isIsoDate(v) : true);
 
+/** What's wrong with a record, or null if it's fine. Used for backup checks and on-load quarantine. */
+export function recordProblem(r) {
+  if (!r || typeof r.id !== 'string' || typeof r.type !== 'string' || typeof r.version !== 'number' || !r.data || typeof r.data !== 'object') {
+    return 'missing its id, type or data';
+  }
+  if (r.deleted) return null; // deleted tombstones aren't shown, so don't hold them to the field rules
+  const rules = RECORD_RULES[r.type];
+  if (rules) {
+    for (const [key, kind] of Object.entries(rules)) {
+      if (!fieldOk(kind, r.data[key])) return `bad or missing "${key}"`;
+    }
+  }
+  return null;
+}
+
 export async function makeBackup(store, { now = new Date() } = {}) {
   return {
     app: 'FarmLedger',
@@ -46,18 +61,8 @@ export function parseBackup(text) {
   if (!b || b.app !== 'FarmLedger' || !Array.isArray(b.records)) throw new Error('This file is not a FarmLedger backup.');
   if (!(b.format >= 1) || b.format > BACKUP_FORMAT || (b.dataVersion || 1) > DATA_VERSION) throw new Error('This backup was made by a newer FarmLedger. Update the app, then try again.');
   for (const r of b.records) {
-    if (!r || typeof r.id !== 'string' || typeof r.type !== 'string' || typeof r.version !== 'number' || !r.data || typeof r.data !== 'object') {
-      throw new Error('This backup is damaged: a record is missing its id, type or data.');
-    }
-    // deleted records are kept as tombstones and aren't shown, so don't hold them to the field rules
-    const rules = r.deleted ? null : RECORD_RULES[r.type];
-    if (rules) {
-      for (const [key, kind] of Object.entries(rules)) {
-        if (!fieldOk(kind, r.data[key])) {
-          throw new Error(`This backup is damaged: a ${r.type} record has a bad or missing "${key}".`);
-        }
-      }
-    }
+    const problem = recordProblem(r);
+    if (problem) throw new Error(`This backup is damaged: a ${r && r.type ? r.type : ''} record has ${problem}.`.replace('  ', ' '));
   }
   const opId = b.format === 1 ? b.farmId : b.currentOpId;
   if (opId && !b.records.some(r => r.id === opId && r.type === 'farm')) throw new Error('This backup is damaged: its farm profile is missing.');
@@ -77,9 +82,10 @@ export async function restoreBackup(store, b) {
   const prevRecords = await store.allRecords();
   const prevMeta = {};
   for (const k of ['dataVersion', 'currentOpId', 'farmId']) {
-    const v = await store.getMeta(k, undefined);
-    if (v !== undefined) prevMeta[k] = v;
+    const v = await store.getMeta(k, null);
+    if (v != null) prevMeta[k] = v;
   }
+  if (prevMeta.dataVersion == null) prevMeta.dataVersion = DATA_VERSION;
   try {
     await store.replaceAll(b.records, meta);
     await migrate(store);

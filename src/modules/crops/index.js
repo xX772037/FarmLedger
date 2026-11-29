@@ -225,7 +225,7 @@ async function plantingPage(el, ctx, id, sub) {
   el.querySelector('#failBtn')?.addEventListener('click', e => ui.confirmClick(e.currentTarget, 'Tap again to confirm', async () => {
     await ops.put(PLANTING, { ...d, status: 'failed', harvestedOn: isoDay() }, { id }); plantingPage(el, ctx, id);
   }));
-  el.querySelector('#delPlanting')?.addEventListener('click', e => ui.confirmClick(e.currentTarget, 'Tap again to delete', async () => { await ops.remove(PLANTING, id); ctx.navigate('/crops'); }));
+  el.querySelector('#delPlanting')?.addEventListener('click', e => ui.confirmClick(e.currentTarget, 'Tap again to delete', async () => { await ctx.snapshot?.('Before deleting a planting'); await ops.remove(PLANTING, id); ctx.navigate('/crops'); }));
 }
 
 function saleForm(box, ctx, planting) {

@@ -30,7 +30,7 @@ test('the More screen lists every shared record kind', async ({ page }) => {
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'More' }).click();
   await expect(h1(page)).toHaveText('More');
   await expect(page.getByRole('navigation', { name: 'More' }).getByRole('link').locator('b'))
-    .toHaveText(['Land', 'Supplies', 'Contacts', 'Reminders', 'Money', 'People', 'Farm', 'Backup', 'About & disclaimer']);
+    .toHaveText(['Land', 'Supplies', 'Contacts', 'Reminders', 'Money', 'People', 'Farm', 'Backup', 'Snapshots', 'Error log', 'About & disclaimer']);
 });
 
 test('operations: add a second one, switch between them, each keeps its own records, remove one', async ({ page }) => {

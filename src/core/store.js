@@ -11,6 +11,9 @@ import { newId } from './ids.js';
 export function createStore(backend, { now = () => Date.now() } = {}) {
   const listeners = new Set();
   const changed = type => { for (const fn of listeners) fn(type); };
+  // Records that failed validation on load: hidden from get/list so one bad record can't crash a screen,
+  // and listed on a "Needs review" screen instead (robustness round 2).
+  const quarantined = new Map(); // id -> { record, problem }
 
   async function log(record, op) {
     await backend.put('outbox', { id: newId(), recordId: record.id, type: record.type, opId: record.opId ?? null, op, version: record.version, at: record.updatedAt });
@@ -42,18 +45,33 @@ export function createStore(backend, { now = () => Date.now() } = {}) {
       return record;
     },
 
-    /** One record, or null. Deleted records are not returned. */
+    /** One record, or null. Deleted and quarantined records are not returned. */
     async get(type, id) {
+      if (quarantined.has(id)) return null;
       const r = await backend.get('records', id);
       return r && r.type === type && !r.deleted ? r : null;
     },
 
-    /** Every live record of a type, oldest first (optionally only one operation's). */
+    /** Every live record of a type, oldest first (optionally only one operation's). Quarantined records are excluded. */
     async list(type, { opId } = {}) {
       return (await backend.getAll('records'))
-        .filter(r => r.type === type && !r.deleted && (opId === undefined || r.opId === opId))
+        .filter(r => r.type === type && !r.deleted && !quarantined.has(r.id) && (opId === undefined || r.opId === opId))
         .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
     },
+
+    /** Validate every live record with check(record)->problem|null; bad ones are quarantined (hidden). */
+    async loadQuarantine(check) {
+      quarantined.clear();
+      for (const r of await backend.getAll('records')) {
+        if (r.deleted) continue;
+        let problem = null;
+        try { problem = check(r); } catch (e) { problem = e.message || 'unreadable'; }
+        if (problem) quarantined.set(r.id, { record: r, problem });
+      }
+      return quarantined.size;
+    },
+    /** The quarantined records with what's wrong, for the Needs-review screen. */
+    quarantineList() { return [...quarantined.values()]; },
 
     /** Mark a record deleted (kept so the deletion can be backed up). Returns false if it wasn't there. */
     async remove(type, id) {
@@ -62,6 +80,7 @@ export function createStore(backend, { now = () => Date.now() } = {}) {
       const record = { ...prev, deleted: true, updatedAt: now(), version: prev.version + 1 };
       await backend.put('records', record);
       await log(record, 'delete');
+      quarantined.delete(id); // a removed record is no longer "needs review"
       changed(type);
       return true;
     },
@@ -71,6 +90,12 @@ export function createStore(backend, { now = () => Date.now() } = {}) {
 
     async getMeta(key, fallback = null) { const m = await backend.get('meta', key); return m ? m.value : fallback; },
     async setMeta(key, value) { await backend.put('meta', { key, value }); },
+
+    // Vault: snapshots, error log, backup history — kept apart from records/meta so a restore can't wipe them.
+    async getVault(key, fallback = null) { const m = await backend.get('vault', key); return m ? m.value : fallback; },
+    async setVault(key, value) { await backend.put('vault', { key, value }); },
+    async allVault() { return backend.getAll('vault'); },
+    async deleteVault(key) { await backend.delete('vault', key); },
 
     /** Everything, including deleted records, for a backup file or an upgrade. */
     async allRecords() { return backend.getAll('records'); },
