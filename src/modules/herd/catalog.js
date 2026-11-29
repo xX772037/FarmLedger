@@ -95,7 +95,7 @@ export const MEDICINE_CATALOG = [
     M('Baytril 100', 'Elanco', 'Enrofloxacin — BRD', { meat: 28, rxOnly: true, elduProhibited: true }),
   ] },
   { group: 'Anti-inflammatory & pain', items: [
-    M('Banamine', 'Merck', 'Flunixin — fever, pain, inflammation', { meat: 4 }),
+    M('Banamine', 'Merck', 'Flunixin — fever, pain, inflammation', { meat: 4, milk: 2 }),
     M('Meloxicam', 'Generic', 'NSAID — pain and inflammation (off-label, ask your vet)', { unit: 'dose', meat: 21, notFdaApproved: true, sourceNote: '21-day meat per FARAD, not the label.' }),
   ] },
 ];

@@ -1,16 +1,18 @@
 // Where FarmLedger keeps its data on the device. Two backends with the same five methods:
 //   IndexedDB in the browser (survives closing the app, works with no signal), and
 //   memory, for unit tests and for browsers that refuse storage (some private windows).
-// Stores: "records" (every farm record), "outbox" (changes waiting for cloud backup), "meta" (settings).
+// Stores: "records" (every farm record), "outbox" (changes waiting for cloud backup), "meta" (settings),
+// "vault" (snapshots, error log, backup history — kept apart so a restore/replaceAll can't wipe them).
 
-export const STORES = ['records', 'outbox', 'meta'];
+export const STORES = ['records', 'outbox', 'meta', 'vault'];
+const KEYED = new Set(['meta', 'vault']); // keyPath 'key' stores
 const DB_NAME = 'farmledger';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 /** In-memory backend. Data is lost when the page closes; `persistent` says so. */
 export function memoryBackend() {
   const data = Object.fromEntries(STORES.map(s => [s, new Map()]));
-  const key = (store, value) => (store === 'meta' ? value.key : value.id);
+  const key = (store, value) => (KEYED.has(store) ? value.key : value.id);
   return {
     persistent: false,
     async getAll(store) { return [...data[store].values()].map(v => structuredClone(v)); },
@@ -33,6 +35,7 @@ export async function idbBackend(idb = globalThis.indexedDB) {
         if (!d.objectStoreNames.contains('records')) d.createObjectStore('records', { keyPath: 'id' }).createIndex('type', 'type');
         if (!d.objectStoreNames.contains('outbox')) d.createObjectStore('outbox', { keyPath: 'id' });
         if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta', { keyPath: 'key' });
+        if (!d.objectStoreNames.contains('vault')) d.createObjectStore('vault', { keyPath: 'key' });
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);

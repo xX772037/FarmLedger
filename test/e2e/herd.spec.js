@@ -80,7 +80,6 @@ test('treating from Supplies sets a withdrawal reminder that shows on Today', as
 
   // treat it
   await page.getByLabel('Medicine from Supplies').selectOption({ label: 'Vision 7' });
-  await page.getByLabel('Amount given (optional)').fill('2');
   await page.getByLabel('For (optional)').fill('blackleg');
   await page.getByRole('button', { name: 'Save treatment' }).click();
   await expect(page.getByText('In withdrawal.', { exact: false })).toBeVisible();

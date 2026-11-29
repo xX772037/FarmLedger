@@ -172,7 +172,7 @@ async function logTreatment(el, ctx, conditionId) {
   const ops = ctx.store, ui = ctx.ui, c = conditionById(conditionId);
   if (!c || !ctx.can('edit')) return ctx.navigate('/herd/health');
   const animals = (await ops.list(ANIMAL)).filter(a => a.data.status === 'current')
-    .sort((a, b) => a.data.tag.localeCompare(b.data.tag, undefined, { numeric: true }));
+    .sort((a, b) => String(a.data.tag ?? '').localeCompare(String(b.data.tag ?? ''), undefined, { numeric: true }));
   const products = await ops.list(PRODUCT);
   const observed = observedSymptoms.slice();
 
@@ -253,7 +253,7 @@ async function home(el, ctx) {
   const sum = summarize(animals, landById);
   const due = await activeWithdrawals(ops, isoDay());
   const current = animals.filter(a => a.data.status === 'current')
-    .sort((a, b) => a.data.tag.localeCompare(b.data.tag, undefined, { numeric: true }));
+    .sort((a, b) => String(a.data.tag ?? '').localeCompare(String(b.data.tag ?? ''), undefined, { numeric: true }));
 
   const rows = current.map(a => {
     const w = weights[a.id];
@@ -363,7 +363,7 @@ async function animalPage(el, ctx, id, sub) {
     <div id="saleBox"></div>
     <section class="card"><h2>Weights</h2>
       ${weights.length ? `<p class="sub">Latest: <b>${weights[0].data.lb} lb</b> on ${ui.esc(showDate(weights[0].data.date))}</p>
-        <ul class="rows plain">${weights.map(w => `<li><span><b>${w.data.lb} lb</b> <span class="sub">${ui.esc(showDate(w.data.date))}</span></span>
+        <ul class="rows plain">${weights.map(w => `<li><span><b>${ui.esc(w.data.lb)} lb</b> <span class="sub">${ui.esc(showDate(w.data.date))}</span></span>
           ${ctx.can('edit') ? `<button type="button" class="btn btn-danger" data-del-weight="${ui.esc(w.id)}">Delete</button>` : ''}</li>`).join('')}</ul>` : '<p class="sub">No weights yet.</p>'}
       ${ctx.can('edit') ? `<form id="weightForm" novalidate><h3>Add a weight</h3>${ui.fieldsHTML(weightFields, { date: isoDay() })}<div class="row"><button type="submit" class="btn btn-primary">Save weight</button></div></form>` : ''}
     </section>
@@ -410,6 +410,7 @@ async function animalPage(el, ctx, id, sub) {
     await ops.put(ANIMAL, { ...d, status: 'died', soldOn: isoDay() }, { id }); animalPage(el, ctx, id);
   }));
   el.querySelector('#delAnimal')?.addEventListener('click', e => ui.confirmClick(e.currentTarget, 'Tap again to delete', async () => {
+    await ctx.snapshot?.('Before deleting an animal');
     await ops.remove(ANIMAL, id); ctx.navigate('/herd');
   }));
 }

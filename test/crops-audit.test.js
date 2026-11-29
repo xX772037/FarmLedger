@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { memoryBackend } from '../src/core/db.js';
 import { createStore, scope } from '../src/core/store.js';
 import { saveFarm } from '../src/core/farm.js';
-import { save as saveShared, PRODUCT, LAND } from '../src/core/entities.js';
+import { save as saveShared, PRODUCT, LAND, STOCK } from '../src/core/entities.js';
 import { savePlanting, saveApplication, APPLICATION } from '../src/modules/crops/crops.js';
 import { rupNoteForName } from '../src/modules/crops/catalog.js';
 
@@ -17,6 +17,7 @@ async function setup() {
   const field = await saveShared(ops, LAND, { name: 'North 80', kind: 'field', acres: '80' });
   const planting = await savePlanting(ops, { fieldId: field.id, crop: 'Corn', acres: '80' });
   const chem = await saveShared(ops, PRODUCT, { name: 'Roundup', kind: 'chemical', unit: 'gal', epa: '524-549', reiHours: '4' });
+  await saveShared(ops, STOCK, { productId: chem.id, date: '2026-05-01', direction: 'in', qty: '500' }); // stock on hand so applications aren't refused
   return { ops, planting, chem };
 }
 

@@ -8,6 +8,7 @@ import { normalize, validate } from '../../core/schema.js';
 import { save as saveShared, PRODUCT, LAND, STOCK, REMINDER, MONEY, CONTACT } from '../../core/entities.js';
 import { INCOME } from '../../core/money.js';
 import { addDays, showDate } from '../../core/dates.js';
+import { onHand } from '../../core/inventory.js';
 
 export const SPECIES = 'cattle';
 export const ANIMAL = 'animal';
@@ -92,9 +93,11 @@ export async function saveTreatment(ops, animal, input) {
   // milk 0 means no hold (clears the same day), so only set a milk date when there are days to wait
   const milkUntil = milk != null && milk > 0 ? addDays(base.date, milk) : null;
 
-  // Take it out of stock (only when an amount was given).
+  // Take it out of stock (only when an amount was given) — and never below zero.
   let stockId = null;
   if (Number.isFinite(base.amount) && base.amount > 0) {
+    const have = onHand((await ops.list(STOCK)).map(s => s.data))[base.productId] ?? 0;
+    if (base.amount > have + 1e-9) throw fail('That treatment has problems.', { amount: `Only ${Math.round(have * 10000) / 10000} on hand.` });
     const stock = await saveShared(ops, STOCK, {
       productId: base.productId, date: base.date, direction: 'out', qty: base.amount,
       note: `Treated ${animal.data.tag}${base.reason ? ` — ${base.reason}` : ''}`,
