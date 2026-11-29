@@ -53,6 +53,7 @@ async function render() {
   if (first === 'setup') await setupView(second === 'new' && !!farm);
   else if (path === '/') await homeView(ctx);
   else if (first === 'more') moreView(ctx);
+  else if (first === 'about') aboutView();
   else if (SHARED[first] && (!SHARED[first].perm || ctx.can(SHARED[first].perm))) {
     if (!second) await sharedListView(first, ctx);
     else await sharedEditView(first, second === 'new' ? null : decodeURIComponent(second), ctx);
@@ -208,8 +209,24 @@ function moreView(ctx) {
     ['/people', 'People', 'Who works here, and who sees records'],
     ['/farm', 'Farm', 'Your farm profile and operations'],
     ['/backup', 'Backup', 'Download or restore your records'],
+    ['/about', 'About & disclaimer', 'How your records are kept, and what this app is not'],
   ];
   app.innerHTML = `<h1>More</h1><nav aria-label="More"><ul class="tiles">${tiles.map(([href, title, sub]) => `<li><a href="#${href}"><b>${esc(title)}</b><span class="sub">${esc(sub)}</span></a></li>`).join('')}</ul></nav>`;
+}
+
+// About / disclaimer (audit Fix 5). Static text only — no accounts, tracking or network calls.
+function aboutView() {
+  app.innerHTML = `<div><p class="no-print"><a href="#/more">← More</a></p><h1>About &amp; disclaimer</h1>
+      <p class="lead">General information only. Please read this.</p></div>
+    <section class="card"><h2>Your records</h2>
+      <p>Your records stay on this device and are never sent to a server. Back them up (More ▸ Backup) and keep the file safe — if you lose the device, un-backed-up records are gone.</p>
+      <p>This site is hosted on GitHub Pages, which may log basic visit information (like your IP address). The app itself makes no network calls and has no accounts or tracking.</p></section>
+    <section class="card"><h2>Medicines, chemicals and withdrawals</h2>
+      <p>Withdrawal, re-entry (REI) and pre-harvest (PHI) values in the catalogs are <b>starting points, not verified label values</b>. Always confirm the dose, route and meat/milk withdrawal on the current product label and with your veterinarian or FARAD before you sell meat or milk.</p>
+      <p>This app is <b>not veterinary advice</b> and does not diagnose or prescribe. The herd-health guide shows a list of possibilities, never a single diagnosis. It does not replace a veterinarian.</p></section>
+    <section class="card"><h2>Pesticide and sale records</h2>
+      <p>Keeping legally required records is your responsibility. South Dakota pesticide application records must be kept for <b>3 years</b> (ARSD 12:56:07:01) — the app helps you capture them, but back them up. A sale record here does not replace a brand inspection certificate or bill of sale.</p>
+      <p class="sub">General information, not legal advice. Verify the current rules yourself.</p></section>`;
 }
 
 /** Options for "ref" fields: the operation's records of each referenced kind. */

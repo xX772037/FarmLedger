@@ -86,6 +86,7 @@ test('an application from Supplies sets a re-entry reminder shown on Today', asy
   await expect(h1(page)).toContainText('Soybeans');
 
   await page.getByLabel('Product from Supplies').selectOption({ label: 'Roundup PowerMAX' });
+  await page.getByLabel('Target pest').fill('waterhemp');
   await page.getByLabel('Amount used (optional)').fill('40');
   await page.getByLabel('Note (optional)').fill('burndown');
   await page.getByRole('button', { name: 'Save application' }).click();
@@ -163,5 +164,46 @@ test('input catalog: add a chemical and it lands in Supplies with its re-entry f
   const row2 = page.locator('.rows.plain li', { hasText: 'Roundup PowerMAX 3' }).first();
   await expect(row2.getByText('In your supplies ✓')).toBeVisible();
   await expect(row2.getByRole('button', { name: 'Add' })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('Fix 3: a pesticide application records pest, applicator, rate/acre, EPA and weather', async ({ page }) => {
+  const errors = errorsOf(page);
+  await setUp(page);
+  await addField(page); // North 80, 80 ac
+  // a chemical supply with an EPA number
+  await openMore(page, 'Supplies');
+  await page.getByRole('link', { name: 'Add a supply' }).click();
+  await page.getByLabel('Name').fill('Dual II Magnum');
+  await page.getByLabel('Kind').selectOption('chemical');
+  await page.getByLabel('Counted in').selectOption('gal');
+  await page.getByLabel('Re-entry interval, hours (optional)').fill('24');
+  await page.getByLabel('EPA Reg. No. (optional)').fill('100-816');
+  await page.getByRole('button', { name: 'Save' }).click();
+
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Crops' }).click();
+  await page.getByRole('link', { name: 'Add a planting' }).click();
+  await page.getByLabel('Field').selectOption({ label: 'North 80' });
+  await page.getByLabel('Crop', { exact: true }).fill('Corn');
+  await page.getByLabel('Acres planted (optional)').fill('80');
+  await page.getByRole('button', { name: 'Add planting' }).click();
+
+  // applicator pre-filled from the farm profile
+  await expect(page.getByLabel('Applicator (who applied it)')).toHaveValue('Lee Halvorsen');
+  await page.getByLabel('Product from Supplies').selectOption({ label: 'Dual II Magnum' });
+  await page.getByLabel('Target pest').fill('waterhemp');
+  await page.getByLabel('Amount used (optional)').fill('40');
+  await page.getByLabel('Acres covered (optional)').fill('80');
+  await page.getByLabel('Temperature (°F) (optional)').fill('71');
+  await page.getByLabel('Wind (speed & direction) (optional)').fill('SSE 5');
+  await page.getByRole('button', { name: 'Save application' }).click();
+
+  const rec = page.locator('.card', { hasText: 'Applications' });
+  await expect(rec).toContainText('pest: waterhemp');
+  await expect(rec).toContainText('EPA 100-816');
+  await expect(rec).toContainText('0.5/ac');
+  await expect(rec).toContainText('by Lee Halvorsen');
+  await expect(rec).toContainText('71°F');
+  await expect(rec).toContainText('kept 3 years');
   expect(errors).toEqual([]);
 });

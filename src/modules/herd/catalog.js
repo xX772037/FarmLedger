@@ -11,9 +11,22 @@
 import { save as saveShared, PRODUCT } from '../../core/entities.js';
 
 // builders: V vaccine, D dewormer/parasite, M medicine/antibiotic. `about` = what it's for.
-const V = (name, maker, about, { unit = 'dose', meat = 21 } = {}) => ({ name, maker, about, unit, meat, kind: 'vaccine' });
-const D = (name, maker, about, { unit = 'ml', meat, milk } = {}) => ({ name, maker, about, unit, meat, milk, kind: 'dewormer' });
-const M = (name, maker, about, { unit = 'ml', meat, milk } = {}) => ({ name, maker, about, unit, meat, milk, kind: 'medicine' });
+// opts may also carry restricted-drug flags (audit Fix 2): rxOnly, elduProhibited, notFdaApproved, sourceNote.
+const V = (name, maker, about, opts = {}) => ({ name, maker, about, kind: 'vaccine', unit: 'dose', meat: 21, ...opts });
+const D = (name, maker, about, opts = {}) => ({ name, maker, about, kind: 'dewormer', unit: 'ml', ...opts });
+const M = (name, maker, about, opts = {}) => ({ name, maker, about, kind: 'medicine', unit: 'ml', ...opts });
+
+/**
+ * Restricted-drug warnings for a catalog item, as plain lines to show wherever the drug is used
+ * (catalog, treatment form, animal page). Based on the labels cited in the audit; confirm on the label.
+ */
+export function flagsFor(item = {}) {
+  const f = [];
+  if (item.rxOnly && item.elduProhibited) f.push('Rx only — label use only; extra-label use prohibited by federal law.');
+  else if (item.rxOnly) f.push('Rx only — a veterinarian must prescribe it.');
+  if (item.notFdaApproved) f.push('Not FDA-approved for cattle in the US — vet prescription only' + (item.sourceNote ? `; ${item.sourceNote}` : '.'));
+  return f;
+}
 
 // Brand names are real products; this is a convenience list, not advice. Withdrawals are typical label
 // values to confirm, not guarantees.
@@ -79,11 +92,11 @@ export const MEDICINE_CATALOG = [
     M('Resflor Gold', 'Merck', 'Florfenicol + flunixin — BRD with fever', { meat: 38 }),
     M('Excede', 'Zoetis', 'Ceftiofur — BRD, foot rot (long-acting)', { meat: 13 }),
     M('LA-200', 'Zoetis', 'Oxytetracycline — pneumonia, foot rot, pinkeye', { meat: 28 }),
-    M('Baytril 100', 'Elanco', 'Enrofloxacin — BRD', { meat: 28 }),
+    M('Baytril 100', 'Elanco', 'Enrofloxacin — BRD', { meat: 28, rxOnly: true, elduProhibited: true }),
   ] },
   { group: 'Anti-inflammatory & pain', items: [
     M('Banamine', 'Merck', 'Flunixin — fever, pain, inflammation', { meat: 4 }),
-    M('Meloxicam', 'Generic', 'NSAID — pain and inflammation (off-label, ask your vet)', { unit: 'dose', meat: 21 }),
+    M('Meloxicam', 'Generic', 'NSAID — pain and inflammation (off-label, ask your vet)', { unit: 'dose', meat: 21, notFdaApproved: true, sourceNote: '21-day meat per FARAD, not the label.' }),
   ] },
 ];
 
@@ -127,3 +140,9 @@ export async function addSupplyFromCatalog(ops, item) {
   });
   return { added: true, product };
 }
+
+/** Restricted-drug flags for a Supply by its name (matches a catalog item case-insensitively). */
+export const flagsForName = name => {
+  const it = catalogItems().find(i => i.name.toLowerCase() === String(name || '').toLowerCase());
+  return it ? flagsFor(it) : [];
+};

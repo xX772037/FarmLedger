@@ -11,7 +11,7 @@ import {
   saveAnimal, saveWeight, saveTreatment, removeTreatment, recordSale,
   activeWithdrawals, summarize, showDate,
 } from './herd.js';
-import { CATALOG_SECTIONS, catalogItems, addedNames, addSupplyFromCatalog } from './catalog.js';
+import { CATALOG_SECTIONS, catalogItems, addedNames, addSupplyFromCatalog, flagsFor, flagsForName } from './catalog.js';
 import {
   SYMPTOMS, AGE_CLASSES, rankConditions, redFlagsFor, conditionById, doseText,
   triage, normalVitals, dehydrationScale, DISCLAIMER,
@@ -72,6 +72,18 @@ export default registerModule({
 // ever presented as a diagnosis, and no dose is shown beyond what the data file states.
 
 const vetWarn = ui => `<div class="note warn" role="note"><b>⚕ Consult a veterinarian.</b> This is guidance only — not a diagnosis or a prescription. Always confirm the dose, route and meat/milk withdrawal on the product label and with your vet.</div>`;
+// short vet line for the treatment form and herd home (audit Fix 5)
+const vetLine = '<p class="note">⚕ Consult a veterinarian before treating — this app does not diagnose or prescribe.</p>';
+// SD Animal Industry Board reportable-disease pointer (audit Fix 4). Verify against the Board's current list.
+const AIB_LIST = 'https://aib.sd.gov/Reportable%20Disease%20List%20-%20Updated%2011.7.2022.pdf';
+const REPORTABLE = { anaplasmosis: 'immediately' }; // the full condition in this guide on the immediate-report list
+const reportablePointer = `<div class="note"><b>Reportable diseases:</b> some cattle diseases must be reported to the <a href="${AIB_LIST}" target="_blank" rel="noopener noreferrer">SD Animal Industry Board</a> — some immediately (e.g. anthrax, brucellosis, TB, anaplasmosis, rabies). If you suspect one, report it.</div>`;
+// restricted-drug warnings for the supplies in this operation that match a flagged catalog item
+function restrictedNote(ui, products) {
+  const items = products.map(p => ({ name: p.data.name, flags: flagsForName(p.data.name) })).filter(x => x.flags.length);
+  if (!items.length) return '';
+  return `<div class="note warn" role="note"><b>Restricted drugs in your supplies:</b><ul>${items.map(i => `<li><b>${ui.esc(i.name)}</b> — ${i.flags.map(f => ui.esc(f)).join(' ')}</li>`).join('')}</ul></div>`;
+}
 // trim text to at most n chars, preferring a word boundary (for the 80-char treatment reason)
 const fit = (s, n) => { if (s.length <= n) return s; const cut = s.slice(0, n); const sp = cut.lastIndexOf(' '); return (sp > 20 ? cut.slice(0, sp) : cut).trim(); };
 let observedSymptoms = []; // the checker's last selection, so Log treatment can pre-fill "symptoms observed"
@@ -87,6 +99,7 @@ async function symptomChecker(el, ctx) {
   el.innerHTML = `<div><p class="no-print"><a href="#/herd">← Herd</a></p><h1>Herd health</h1>
       <p class="lead">Pick the signs you see to get a <b>ranked list of possible conditions</b> — never a single diagnosis.</p></div>
     ${vetWarn(ui)}
+    ${reportablePointer}
     <section class="card"><h2>What are you seeing?</h2>
       <fieldset><legend>Signs (pick any that apply)</legend>
         ${SYMPTOMS.map(s => `<label class="check"><input type="checkbox" name="sx" value="${ui.esc(s.key)}"${sx.symptoms.includes(s.key) ? ' checked' : ''}> ${ui.esc(s.label)}</label>`).join('')}
@@ -138,6 +151,7 @@ function conditionDetail(el, ctx, id) {
   const li = arr => `<ul>${(arr || []).map(x => `<li>${ui.esc(x)}</li>`).join('')}</ul>`;
   el.innerHTML = `<div><p class="no-print"><a href="#/herd/health">← Herd health</a></p><h1>${ui.esc(c.name)}</h1></div>
     ${vetWarn(ui)}
+    ${REPORTABLE[c.id] ? `<div class="note warn" role="alert"><b>🚨 Reportable disease.</b> ${ui.esc(c.name.split(' (')[0])} must be reported to the <a href="${AIB_LIST}" target="_blank" rel="noopener noreferrer">SD Animal Industry Board</a> ${ui.esc(REPORTABLE[c.id])} — before you treat. Reporting is required by law.</div>` : ''}
     <section class="card"><h2>Presenting signs</h2>${li(c.presenting_symptoms)}</section>
     <section class="card"><h2>Looks like / tell apart from</h2>${li(c.distinguish_from)}</section>
     <section class="card"><h2>Causes & risk factors</h2>${li(c.causes_risk_factors)}</section>
@@ -183,7 +197,9 @@ async function logTreatment(el, ctx, conditionId) {
   el.innerHTML = `<div><p class="no-print"><a href="#/herd/health/c/${encodeURIComponent(conditionId)}">← ${ui.esc(c.name)}</a></p><h1>Log a treatment</h1>
       <p class="lead">For <b>${ui.esc(c.name)}</b>.</p></div>
     ${vetWarn(ui)}
+    ${REPORTABLE[c.id] ? `<div class="note warn" role="alert"><b>🚨 Reportable disease.</b> ${ui.esc(c.name.split(' (')[0])} must be reported to the <a href="${AIB_LIST}" target="_blank" rel="noopener noreferrer">SD Animal Industry Board</a> ${ui.esc(REPORTABLE[c.id])}.</div>` : ''}
     ${observed.length ? `<section class="card"><h2>Signs observed</h2><p class="sub">${ui.esc(observed.join(' · '))}</p></section>` : ''}
+    ${restrictedNote(ui, products)}
     ${!products.length ? '<p class="note warn">No supplies yet. Add the medicine under More ▸ Supplies (or the Supply catalog) first.</p>' : ''}
     <section class="card"><form id="logForm" novalidate>${ui.fieldsHTML(fields, { date: isoDay() }, { refs })}
       <p class="hint">This records the treatment on the animal, takes the drug out of Supplies, and — when the product has a withdrawal — adds a "do not ship" reminder on Today.</p>
@@ -257,7 +273,9 @@ async function home(el, ctx) {
       <a class="btn" href="#/herd/health">Herd health</a>
       ${ctx.can('edit') ? '<a class="btn" href="#/herd/catalog">Supply catalog</a>' : ''}${current.length ? ui.printButtonHTML() : ''}</div>
     ${ui.listHTML(rows, 'No cattle on the ranch yet. Add your first head.')}
-    ${sum.sold + sum.died ? `<p class="no-print"><a href="#/herd/sold">See sold and died (${sum.sold + sum.died})</a></p>` : ''}`;
+    ${sum.sold + sum.died ? `<p class="no-print"><a href="#/herd/sold">See sold and died (${sum.sold + sum.died})</a></p>` : ''}
+    ${vetLine}
+    ${reportablePointer}`;
   ui.wirePrint(el, `${ctx.farm.name} · Herd`);
 }
 
@@ -268,11 +286,14 @@ async function catalogPage(el, ctx) {
   if (!ctx.can('edit')) return ctx.navigate('/herd');
   const have = await addedNames(ops);
 
-  const withdrawal = it => (it.meat != null ? `meat withdrawal ${it.meat} day${it.meat === 1 ? '' : 's'}*${it.milk != null ? `, milk ${it.milk}*` : ''}` : 'withdrawal: check label*');
+  // livestock drugs (dewormer/medicine) without a milk value show "milk — check label" rather than a guess
+  const milkText = it => (it.milk != null ? `, milk ${it.milk}*` : (['dewormer', 'medicine'].includes(it.kind) ? ', milk — check label' : ''));
+  const withdrawal = it => (it.meat != null ? `meat withdrawal ${it.meat} day${it.meat === 1 ? '' : 's'}*${milkText(it)}` : 'withdrawal: check label*');
   const groupHTML = g => `<section class="card"><h3>${ui.esc(g.group)}</h3>
     <ul class="rows plain">${g.items.map(it => {
       const added = have.has(it.name.trim().toLowerCase());
-      return `<li><span><b>${ui.esc(it.name)}</b> <span class="sub">${ui.esc(it.maker)} · ${ui.esc(it.about)} · ${ui.esc(withdrawal(it))}</span></span>
+      const flags = flagsFor(it);
+      return `<li><span><b>${ui.esc(it.name)}</b> <span class="sub">${ui.esc(it.maker)} · ${ui.esc(it.about)} · ${ui.esc(withdrawal(it))}</span>${flags.length ? `<span class="error" style="font-weight:600">⚠ ${flags.map(f => ui.esc(f)).join(' ')}</span>` : ''}</span>
         ${added ? '<span class="chip">In your supplies ✓</span>'
           : `<button type="button" class="btn btn-primary" data-add="${ui.esc(it.name)}">Add</button>`}</li>`;
     }).join('')}</ul></section>`;
@@ -321,7 +342,8 @@ async function animalPage(el, ctx, id, sub) {
   const land = await ops.get(LAND, animal.data.groupId);
   const weights = (await ops.list(WEIGHT)).filter(w => w.data.animalId === id).sort((a, b) => b.data.date.localeCompare(a.data.date));
   const treatments = (await ops.list(TREATMENT)).filter(t => t.data.animalId === id).sort((a, b) => b.data.date.localeCompare(a.data.date));
-  const products = Object.fromEntries((await ops.list(PRODUCT)).map(p => [p.id, p.data.name]));
+  const productList = await ops.list(PRODUCT);
+  const products = Object.fromEntries(productList.map(p => [p.id, p.data.name]));
   const due = (await activeWithdrawals(ops, isoDay())).find(d => d.animal.id === id);
   const d = animal.data;
   const info = [
@@ -349,8 +371,8 @@ async function animalPage(el, ctx, id, sub) {
       ${treatments.length ? `<ul class="rows plain">${treatments.map(t => `<li><span><b>${ui.esc(products[t.data.productId] || 'Medicine')}</b>
         <span class="sub">${ui.esc(showDate(t.data.date))}${t.data.amount ? ` · ${t.data.amount}` : ''}${t.data.reason ? ` · ${ui.esc(t.data.reason)}` : ''}${t.data.meatUntil ? ` · clears ${ui.esc(showDate(t.data.meatUntil))}` : ''}</span></span>
         ${ctx.can('edit') ? `<button type="button" class="btn btn-danger" data-del-treat="${ui.esc(t.id)}">Delete</button>` : ''}</li>`).join('')}</ul>` : '<p class="sub">No treatments yet.</p>'}
-      ${ctx.can('edit') ? `<form id="treatForm" novalidate><h3>Record a treatment</h3>${ui.fieldsHTML(treatmentFields, { date: isoDay() }, { refs: await refOptions(ops, treatmentFields) })}
-        <p class="hint">Picks a medicine from Supplies, takes the amount out of stock, and sets a reminder for its withdrawal date.</p>
+      ${ctx.can('edit') ? `${vetLine}${restrictedNote(ui, productList)}<form id="treatForm" novalidate><h3>Record a treatment</h3>${ui.fieldsHTML(treatmentFields, { date: isoDay() }, { refs: await refOptions(ops, treatmentFields) })}
+        <p class="hint">Picks a medicine from Supplies, takes the amount out of stock, and sets a reminder for its meat and milk withdrawal.</p>
         <div class="row"><button type="submit" class="btn btn-primary">Save treatment</button></div></form>` : ''}
     </section>
     <div id="notes"></div>
@@ -398,6 +420,7 @@ function saleForm(box, ctx, animal, id) {
     box.innerHTML = `<section class="card"><h2>Record a sale</h2>
       <form id="saleForm" novalidate>${ui.fieldsHTML(saleFields, { date: isoDay() }, { refs })}
       <p class="hint">Adds the money to your shared records as "Cattle sales" and marks this animal sold.</p>
+      <p class="hint">Keep the bill of sale / brand inspection certificate; this record doesn't replace it.</p>
       <div class="row"><button type="submit" class="btn btn-primary">Save sale</button></div></form></section>`;
     const form = box.querySelector('#saleForm');
     form.addEventListener('submit', async e => {

@@ -9,9 +9,17 @@
 import { save as saveShared, PRODUCT } from '../../core/entities.js';
 
 // builders: C crop chemical (rei hours, phi days), S seed, F fertilizer.
-const C = (name, maker, about, { unit = 'gal', rei, phi } = {}) => ({ name, maker, about, unit, rei, phi, kind: 'chemical' });
+// opts may carry rupNote (restricted-use pesticide warning, audit Fix 3) — a note to confirm on the label.
+const C = (name, maker, about, opts = {}) => ({ name, maker, about, kind: 'chemical', unit: 'gal', ...opts });
 const S = (name, about, { unit = 'unit' } = {}) => ({ name, about, unit, kind: 'seed' });
 const F = (name, about, { unit = 'ton' } = {}) => ({ name, about, unit, kind: 'fertilizer' });
+
+/** The restricted-use (RUP) note for an item, if any — shown where the chemical is used. Confirm on the label. */
+export const rupNoteFor = item => (item && item.rupNote ? [item.rupNote] : []);
+export const rupNoteForName = name => {
+  const it = catalogItems().find(i => i.name.toLowerCase() === String(name || '').toLowerCase());
+  return it ? rupNoteFor(it) : [];
+};
 
 // Brand names are real products; this is a convenience list, not advice.
 export const CHEMICAL_CATALOG = [
@@ -22,7 +30,7 @@ export const CHEMICAL_CATALOG = [
     C('XtendiMax', 'Bayer', 'Dicamba — Xtend broadleaf control', { rei: 24 }),
     C('Dual II Magnum', 'Syngenta', 'S-metolachlor — residual grass & small-seeded broadleaf', { rei: 24 }),
     C('Warrant', 'Bayer', 'Acetochlor — residual grass & pigweed', { rei: 12 }),
-    C('Atrazine 4L', 'Generic', 'Atrazine — corn & sorghum broadleaf/grass', { rei: 12 }),
+    C('Atrazine 4L', 'Generic', 'Atrazine — corn & sorghum broadleaf/grass', { rei: 12, rupNote: 'Commonly a Restricted-Use Pesticide (RUP) — confirm on the label; RUP needs a certified applicator.' }),
     C('Callisto', 'Syngenta', 'Mesotrione — corn broadleaf', { unit: 'oz', rei: 12 }),
   ] },
   { group: 'Fungicides', items: [
