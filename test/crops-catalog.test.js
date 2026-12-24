@@ -6,7 +6,7 @@ import { memoryBackend } from '../src/core/db.js';
 import { createStore, scope } from '../src/core/store.js';
 import { saveFarm } from '../src/core/farm.js';
 import { save as saveShared, PRODUCT } from '../src/core/entities.js';
-import { CATALOG_SECTIONS, CHEMICAL_CATALOG, SEED_CATALOG, FERTILIZER_CATALOG, catalogItems, findSupply, addedNames, addSupplyFromCatalog } from '../src/modules/crops/catalog.js';
+import { CATALOG_SECTIONS, CHEMICAL_CATALOG, CHEMICAL_TYPES, SEED_CATALOG, FERTILIZER_CATALOG, catalogItems, findSupply, addedNames, addSupplyFromCatalog } from '../src/modules/crops/catalog.js';
 
 let clock = 1000;
 async function freshOps() {
@@ -23,14 +23,30 @@ test('the catalog has chemical, seed and fertilizer sections, all well-formed', 
     for (const g of sec.catalog) {
       assert.ok(g.group && g.items.length, `${sec.title} / ${g.group}`);
       for (const it of g.items) {
-        assert.ok(it.name && it.about && it.unit, `item has name/about/unit: ${JSON.stringify(it)}`);
+        assert.ok(it.name && it.unit, `item has name/unit: ${JSON.stringify(it)}`);
         assert.ok(['chemical', 'seed', 'fertilizer'].includes(it.kind), `valid kind: ${it.kind}`);
-        if (it.kind === 'chemical') assert.equal(typeof it.rei, 'number', `${it.name} has a re-entry`);
+        if (it.kind === 'chemical') {
+          assert.ok(it.ai, `${it.name} names its active ingredient`);
+          assert.ok(CHEMICAL_TYPES.includes(it.type), `${it.name} has a valid type: ${it.type}`);
+          // Compliance numbers are optional: present only where a label was confirmed, never invented.
+          if (it.rei != null) assert.equal(typeof it.rei, 'number', `${it.name} re-entry is a number when set`);
+          if (it.phi != null) assert.equal(typeof it.phi, 'number', `${it.name} pre-harvest is a number when set`);
+        } else {
+          assert.ok(it.about, `${it.name} has an about`);
+        }
       }
     }
   }
   const names = catalogItems().map(i => i.name);
   assert.equal(names.length, new Set(names).size, 'no duplicate product names across the whole catalog');
+});
+
+test('the chemical catalog is sizeable and each item carries a filterable type', () => {
+  const chems = catalogItems().filter(i => i.kind === 'chemical');
+  assert.ok(chems.length >= 30, `expected 30+ chemicals, got ${chems.length}`);
+  for (const t of CHEMICAL_TYPES) assert.ok(chems.some(c => c.type === t), `has at least one ${t}`);
+  // Each chemical sits in a group named for its type (e.g. "Herbicides"), used by the screen's filter.
+  for (const c of chems) assert.equal(c.group, `${c.type}s`, `${c.name} group matches its type`);
 });
 
 test('a chemical is saved with its kind, unit and re-entry / pre-harvest', async () => {
@@ -42,13 +58,22 @@ test('a chemical is saved with its kind, unit and re-entry / pre-harvest', async
   assert.equal(product.data.reiHours, 4);
   assert.equal(product.data.phiDays, 7);
   assert.match(product.data.notes, /Bayer/);
-  assert.match(product.data.notes, /Confirm rates, re-entry and pre-harvest on the label/);
+  assert.match(product.data.notes, /Glyphosate/); // active ingredient carried into the note
+  assert.match(product.data.notes, /Confirm rates, re-entry, pre-harvest, EPA No. and signal word on the label/);
 });
 
 test('a chemical without a pre-harvest keeps re-entry and leaves pre-harvest blank', async () => {
   const ops = await freshOps();
   const { product } = await addSupplyFromCatalog(ops, find('Liberty 280 SL'));
   assert.equal(product.data.reiHours, 12);
+  assert.equal(product.data.phiDays, '');
+});
+
+test('a chemical with no confirmed label values leaves re-entry and pre-harvest blank (not invented)', async () => {
+  const ops = await freshOps();
+  const { product } = await addSupplyFromCatalog(ops, find('Brigade 2EC'));
+  assert.equal(product.data.kind, 'chemical');
+  assert.equal(product.data.reiHours, '');
   assert.equal(product.data.phiDays, '');
 });
 

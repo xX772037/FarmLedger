@@ -11,7 +11,7 @@ import {
   savePlanting, saveApplication, removeApplication, saveHarvest, recordSale,
   activeReentry, activePreharvest, summarize, showDate,
 } from './crops.js';
-import { CATALOG_SECTIONS, catalogItems, addedNames, addSupplyFromCatalog, rupNoteFor, rupNoteForName } from './catalog.js';
+import { CATALOG_SECTIONS, CHEMICAL_TYPES, catalogItems, addedNames, addSupplyFromCatalog, rupNoteFor, rupNoteForName } from './catalog.js';
 
 const label = (list, val) => list.find(([v]) => v === val)?.[1] || val || '';
 
@@ -140,24 +140,59 @@ async function catalogPage(el, ctx) {
   const have = await addedNames(ops);
 
   const detail = it => it.kind === 'chemical'
-    ? [it.maker, it.about, it.rei != null && `REI ${it.rei}h*`, it.phi != null && `PHI ${it.phi}d*`].filter(Boolean).join(' · ')
+    ? [it.maker, it.ai, it.about, it.rei != null && `REI ${it.rei}h*`, it.phi != null && `PHI ${it.phi}d*`].filter(Boolean).join(' · ')
     : [it.about, `by the ${it.unit}`].filter(Boolean).join(' · ');
-  const groupHTML = g => `<section class="card"><h3>${ui.esc(g.group)}</h3>
-    <ul class="rows plain">${g.items.map(it => {
-      const added = have.has(it.name.trim().toLowerCase());
-      const rup = rupNoteFor(it);
-      return `<li><span><b>${ui.esc(it.name)}</b> <span class="sub">${ui.esc(detail(it))}</span>${rup.length ? `<span class="error" style="font-weight:600">⚠ ${ui.esc(rup[0])}</span>` : ''}</span>
+  const itemLI = it => {
+    const added = have.has(it.name.trim().toLowerCase());
+    const rup = rupNoteFor(it);
+    const search = [it.name, it.ai, it.about].filter(Boolean).join(' ').toLowerCase();
+    return `<li data-type="${ui.esc(it.type || '')}" data-search="${ui.esc(search)}"><span><b>${ui.esc(it.name)}</b> <span class="sub">${ui.esc(detail(it))}</span>${rup.length ? `<span class="error" style="font-weight:600">⚠ ${ui.esc(rup[0])}</span>` : ''}</span>
         ${added ? '<span class="chip">In your supplies ✓</span>'
           : `<button type="button" class="btn btn-primary" data-add="${ui.esc(it.name)}">Add</button>`}</li>`;
-    }).join('')}</ul></section>`;
-  const sectionHTML = sec => `<h2 class="section">${ui.esc(sec.title)}</h2>${sec.note ? `<p class="sub">${ui.esc(sec.note)}</p>` : ''}${sec.catalog.map(groupHTML).join('')}`;
+  };
+  const groupHTML = g => `<section class="card catalog-group" data-group="${ui.esc(g.group)}"><h3>${ui.esc(g.group)}</h3>
+    <ul class="rows plain">${g.items.map(itemLI).join('')}</ul></section>`;
+  // The chemical section gets a search box and type filter; seed/fertilizer are short, shown as-is.
+  const toolsHTML = `<div class="catalog-tools no-print">
+      <input type="search" id="chemSearch" placeholder="Search name or active ingredient" aria-label="Search chemicals" autocomplete="off">
+      <div class="chips" role="group" aria-label="Filter by type">
+        <button type="button" class="chip-btn on" data-filter="All" aria-pressed="true">All</button>
+        ${CHEMICAL_TYPES.map(t => `<button type="button" class="chip-btn" data-filter="${t}" aria-pressed="false">${t}s</button>`).join('')}
+      </div></div>
+    <p class="sub" id="chemNone" hidden>No chemicals match — try a different word, or add yours by hand under Supplies.</p>`;
+  const sectionHTML = sec => `<h2 class="section">${ui.esc(sec.title)}</h2>${sec.note ? `<p class="sub">${ui.esc(sec.note)}</p>` : ''}${sec.searchable ? toolsHTML : ''}${sec.catalog.map(groupHTML).join('')}`;
 
   el.innerHTML = `<div><p class="no-print"><a href="#/crops">← Crops</a></p>
       <h1>Input catalog</h1>
-      <p class="lead">Tap <b>Add</b> to drop a chemical, seed or fertilizer into your Supplies. A chemical brings its re-entry time, so applications can set a "stay out" reminder for you.</p></div>
-    <div class="note warn">*REI and pre-harvest come from the product label and change with the crop. These are a starting point, <b>not a replacement for the label</b> — confirm and edit any time under More ▸ Supplies.</div>
+      <p class="lead">Tap <b>Add</b> to drop a chemical, seed or fertilizer into your Supplies. A chemical brings its re-entry time (where known), so applications can set a "stay out" reminder for you.</p></div>
+    <div class="note warn">*REI and pre-harvest come from the product label and change with the crop; EPA No. and signal word come from your jug. These are a starting point, <b>not a replacement for the label</b> — confirm and edit any time under More ▸ Supplies.</div>
     <div id="catalogBody">${CATALOG_SECTIONS.map(sectionHTML).join('')}</div>
     <p class="sub">Don't see yours? Add it by hand under <a href="#/more">More ▸ Supplies</a>.</p>`;
+
+  // Offline search + type filter over the chemical groups only.
+  const chemGroups = [...el.querySelectorAll('.catalog-group')].filter(s => CHEMICAL_TYPES.some(t => s.dataset.group === `${t}s`));
+  const searchBox = el.querySelector('#chemSearch');
+  const none = el.querySelector('#chemNone');
+  let type = 'All';
+  const applyFilter = () => {
+    const q = (searchBox?.value || '').trim().toLowerCase();
+    let anyVisible = false;
+    for (const sec of chemGroups) {
+      let groupVisible = false;
+      sec.querySelectorAll('li[data-search]').forEach(li => {
+        const show = (type === 'All' || li.dataset.type === type) && (!q || li.dataset.search.includes(q));
+        li.hidden = !show; if (show) groupVisible = true;
+      });
+      sec.hidden = !groupVisible; if (groupVisible) anyVisible = true;
+    }
+    if (none) none.hidden = anyVisible;
+  };
+  searchBox?.addEventListener('input', applyFilter);
+  el.querySelectorAll('.chip-btn').forEach(c => c.addEventListener('click', () => {
+    type = c.dataset.filter;
+    el.querySelectorAll('.chip-btn').forEach(x => { const on = x === c; x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); });
+    applyFilter();
+  }));
 
   el.querySelectorAll('[data-add]').forEach(b => b.addEventListener('click', async () => {
     const item = catalogItems().find(it => it.name === b.dataset.add);
