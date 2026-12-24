@@ -224,6 +224,12 @@ async function setupView(another) {
 
 const levelClass = l => (l === 'red' ? 'att-red' : 'att-amber');
 
+// "Bennett" → "Bennett County", but "Bennett County" (already typed with the word) stays as is.
+const countyLabel = county => {
+  const c = (county || '').trim();
+  return c ? (/\bcounty$/i.test(c) ? c : `${c} County`) : '';
+};
+
 function heroHTML(farm, src, hasCustom, today) {
   // The header photo, with the operation name and today's date over a dark scrim. The <img> falls back
   // to the bundled default on error (wired in JS — inline handlers are blocked by the CSP).
@@ -331,7 +337,7 @@ async function homeView(ctx) {
 
   const headerRec = await getHeader(ops);
   const src = headerRec?.data?.dataUrl || DEFAULT_HEADER;
-  const where = [farm.county && `${farm.county} County`, farm.state].filter(Boolean).join(', ');
+  const where = [countyLabel(farm.county), farm.state].filter(Boolean).join(', ');
 
   app.innerHTML = `${heroHTML(farm, src, !!headerRec, today)}
     <p class="lead home-who">${esc(farm.ownerName)}${where ? ` · ${esc(where)}` : ''}</p>

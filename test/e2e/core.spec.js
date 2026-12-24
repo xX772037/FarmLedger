@@ -157,6 +157,12 @@ test('text a person types is shown as text, never run as code', async ({ page })
   expect(errors).toEqual([]);
 });
 
+test('the county is not doubled when the word "County" is already typed', async ({ page }) => {
+  await setUp(page, { county: 'Bennett County' });
+  await expect(page.getByText('Pat Example · Bennett County, SD')).toBeVisible();
+  await expect(page.getByText(/County County/)).toHaveCount(0);
+});
+
 test('every screen fits a phone: no sideways scrolling, and buttons and fields are at least 44 px tall', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
   await page.goto('/');
