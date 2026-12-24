@@ -148,6 +148,17 @@ input[type="date"] { min-height: 3.1rem; padding: 0.5rem 0.75rem; border: 2px so
   .hero-text h1 { font-size: 1.6rem; }
 }
 
+/* ---- "Show me around" tour ---- */
+.tour { position: fixed; inset: 0; z-index: 1000; }
+.tour-dim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.55); }
+.tour-ring { position: fixed; border: 3px solid var(--accent); border-radius: 12px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.0); pointer-events: none; transition: all 0.15s ease; }
+.tour-card { position: absolute; left: 50%; bottom: 1.25rem; transform: translateX(-50%); width: min(92vw, 30rem); background: var(--surface); color: var(--ink); border: 2px solid var(--line); border-radius: 16px; padding: 1.1rem 1.25rem; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.3); }
+.tour-count { margin: 0 0 0.25rem; font-weight: 700; color: var(--muted); }
+.tour-title { margin: 0 0 0.35rem; font-size: 1.3rem; }
+.tour-text { margin: 0 0 0.9rem; }
+.tour-nav { display: flex; align-items: center; gap: 0.5rem; }
+.tour-spacer { flex: 1; }
+
 /* ---- guided setup wizard ---- */
 .wizard { display: block; }
 .wiz-progress { margin: 0 0 0.75rem; }

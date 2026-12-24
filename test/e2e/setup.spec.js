@@ -58,11 +58,25 @@ test('guided setup for a crops-only farm skips the herd step and finishes on a p
   await expect(page.locator('.wiz-summary')).toContainText('1 field');
   await expect(page.locator('.wiz-summary')).toContainText('1 crop');
   await page.getByRole('button', { name: 'Go to my dashboard' }).click();
+  await expect(h1(page)).toHaveText('Halvorsen Farms');
+
+  // The walk-through auto-shows once after guided setup. Crops-only → a spray tip, never a treatment tip.
+  await expect(page.locator('.tour-card')).toContainText('Your home base');
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.locator('.tour-card')).toContainText('Record a spray');
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.locator('.tour-card')).toContainText('Money in and out'); // no treatment tip in between
+  await page.getByRole('button', { name: 'Skip' }).click();
+  await expect(page.locator('.tour-card')).toHaveCount(0);
 
   // Populated dashboard, no herd anywhere in the flow
-  await expect(h1(page)).toHaveText('Halvorsen Farms');
   await expect(page.locator('.stats')).toContainText('Land');
   await expect(page.getByRole('navigation', { name: 'Main' })).not.toContainText('Herd');
+
+  // never auto-shown twice: a reload does not bring it back
+  await page.reload();
+  await expect(h1(page)).toHaveText('Halvorsen Farms');
+  await expect(page.locator('.tour-card')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -89,6 +103,38 @@ test('guided setup for a livestock-only farm skips the crops step', async ({ pag
   await expect(page.locator('.wiz-summary')).toContainText('1 head');
   await page.getByRole('button', { name: 'Go to my dashboard' }).click();
   await expect(h1(page)).toHaveText('Bar X Ranch');
+  // livestock-only → the walk-through shows a treatment tip, never a spray tip
+  await expect(page.locator('.tour-card')).toContainText('Your home base');
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.locator('.tour-card')).toContainText('Record a treatment');
+  await page.getByRole('button', { name: 'Skip' }).click();
+  await expect(page.locator('.tour-card')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('the walk-through is available on demand from the More screen, one tip at a time', async ({ page }) => {
+  const errors = errorsOf(page);
+  // quick one-form setup (no wizard, so no auto-tour)
+  await page.goto('/');
+  await page.getByLabel('Farm or ranch name').fill('Prairie View Farm');
+  await page.getByLabel('Your name').fill('Pat');
+  await page.getByLabel('Crops').check();
+  await page.getByLabel('Livestock').check();
+  await page.getByRole('button', { name: 'Save and start' }).click();
+  await expect(h1(page)).toHaveText('Prairie View Farm');
+  await expect(page.locator('.tour-card')).toHaveCount(0); // not auto-shown for the quick path
+
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'More' }).click();
+  await page.getByRole('button', { name: 'Show me around the app' }).click();
+  await expect(page.locator('.tour-card')).toContainText('Your home base');
+  await expect(page.locator('.tour-count')).toHaveText('1 of 5'); // both enterprises → all five tips
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.locator('.tour-card')).toContainText('Record a spray');
+  await page.getByRole('button', { name: 'Back' }).click();
+  await expect(page.locator('.tour-card')).toContainText('Your home base');
+  // step to the end and finish with Done (home → spray → treatment → money → backup, then Done)
+  for (let i = 0; i < 5; i++) await page.getByRole('button', { name: /^(Next|Done)$/ }).click();
+  await expect(page.locator('.tour-card')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

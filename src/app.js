@@ -24,6 +24,7 @@ import { WIZARD_META, STEP_TITLES, wizardSteps, stepPosition, nextStep, prevStep
 import { plantingFields, savePlanting, saveApplication, PLANTING } from './modules/crops/crops.js';
 import { animalFields, saveAnimal, saveTreatment, ANIMAL } from './modules/herd/herd.js';
 import { DEMO_NAME, isDemo, findDemoOp } from './core/demo.js';
+import { TOUR_SEEN, tourFor } from './core/tour.js';
 import { FARM } from './core/farm.js';
 import { addDays } from './core/dates.js';
 import * as ui from './core/ui.js';
@@ -335,7 +336,7 @@ async function wizardView() {
 
 const setWizardStep = async (opId, step) => { await store.setMeta(WIZARD_META, { opId, step, status: 'active' }); render(); };
 const pauseWizard = async (opId, step) => { await store.setMeta(WIZARD_META, { opId, step, status: 'paused' }); navigate('/'); };
-const finishWizard = async () => { await store.setMeta(WIZARD_META, null); navigate('/'); };
+const finishWizard = async () => { await store.setMeta(WIZARD_META, null); await store.setVault('tourPending', true); navigate('/'); };
 
 function wizardFarmStep(farmRec) {
   const farm = farmRec ? farmRec.data : emptyFarm();
@@ -419,6 +420,65 @@ async function wizardFinishStep(ops, farm, opId) {
     await downloadBackup(farm.name);
     const done = app.querySelector('#wizBackupDone'); if (done) done.textContent = 'Saved ✓';
   });
+}
+
+// ---------------------------------------------------------------- "Show me around" tour
+// A short coachmark overlay that points, one tip at a time, at the nav items a new user needs. It is
+// modal (the dim backdrop takes taps) and driven by Next / Back / Done; Escape or a backdrop tap ends
+// it. It never auto-shows more than once (a vault flag), but is always available on demand from the
+// home dashboard and the More screen.
+
+let tourOpen = false;
+
+function startTour(farm) {
+  if (tourOpen) return;
+  const steps = tourFor(farm);
+  if (!steps.length) return;
+  tourOpen = true;
+  store.setVault(TOUR_SEEN, true); // shown once — don't auto-show again
+  let i = 0;
+  const overlay = document.createElement('div');
+  overlay.className = 'tour'; overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-modal', 'true'); overlay.setAttribute('aria-label', 'Show me around');
+  overlay.innerHTML = `<div class="tour-dim" data-tour="skip"></div><div class="tour-ring" hidden></div>
+    <div class="tour-card">
+      <p class="tour-count"></p>
+      <h2 class="tour-title" tabindex="-1"></h2>
+      <p class="tour-text"></p>
+      <div class="tour-nav">
+        <button type="button" class="btn" data-tour="skip">Skip</button>
+        <span class="tour-spacer"></span>
+        <button type="button" class="btn" data-tour="back">Back</button>
+        <button type="button" class="btn btn-primary" data-tour="next">Next</button>
+      </div>
+    </div>`;
+  document.body.append(overlay);
+  const ring = overlay.querySelector('.tour-ring');
+  const draw = () => {
+    const s = steps[i];
+    overlay.querySelector('.tour-count').textContent = `${i + 1} of ${steps.length}`;
+    overlay.querySelector('.tour-title').textContent = s.title;
+    overlay.querySelector('.tour-text').textContent = s.text;
+    overlay.querySelector('[data-tour="back"]').hidden = i === 0;
+    overlay.querySelector('[data-tour="next"]').textContent = i === steps.length - 1 ? 'Done' : 'Next';
+    const target = s.nav ? nav.querySelector(`a[href="${s.nav}"]`) : null;
+    if (target && !nav.hidden) {
+      const r = target.getBoundingClientRect();
+      ring.hidden = false;
+      ring.style.left = `${r.left - 6}px`; ring.style.top = `${r.top - 6}px`;
+      ring.style.width = `${r.width + 12}px`; ring.style.height = `${r.height + 12}px`;
+    } else { ring.hidden = true; }
+    overlay.querySelector('.tour-title').focus({ preventScroll: true });
+  };
+  const close = () => { tourOpen = false; overlay.remove(); window.removeEventListener('keydown', onKey); };
+  const onKey = e => { if (e.key === 'Escape') close(); };
+  window.addEventListener('keydown', onKey);
+  overlay.addEventListener('click', e => {
+    const act = e.target.closest('[data-tour]')?.dataset.tour;
+    if (act === 'skip') close();
+    else if (act === 'back') { if (i > 0) { i--; draw(); } }
+    else if (act === 'next') { if (i < steps.length - 1) { i++; draw(); } else close(); }
+  });
+  draw();
 }
 
 // ---------------------------------------------------------------- demo operation
@@ -605,7 +665,7 @@ async function homeView(ctx) {
     ${!store.persistent ? '<p class="note warn no-print">This browser may clear records when space is low. Download a backup to keep them safe. <a href="#/backup">Backup</a></p>' : ''}
     ${empty
       ? `${checklistHTML(gettingStarted({ hasLand, hasCropOrAnimal, hasActivity, hasBackup: !!lastBackup, grows: farm.crops, runsLivestock: farm.livestock }))}
-         <p class="no-print wiz-resume"><a href="#/setup/wizard">Walk me through setup, step by step →</a></p>
+         <p class="row no-print wiz-resume"><a class="btn" href="#/setup/wizard">Walk me through setup</a><button type="button" class="btn" id="tourBtn">Show me around</button></p>
          ${quickHTML(quick)}`
       : `${attention.length ? attentionHTML(attention) : ''}
          ${glanceHTML(glance)}
@@ -615,6 +675,13 @@ async function homeView(ctx) {
 
   wireHero(ctx);
   app.querySelector('#opSwitch')?.addEventListener('change', async e => { await switchOperation(store, e.target.value); render(); });
+  app.querySelector('#tourBtn')?.addEventListener('click', () => startTour(farm));
+
+  // Auto-show the walk-through once, right after guided setup finishes (never on the demo, never twice).
+  if (!isDemo(farm) && await store.getVault('tourPending', false)) {
+    await store.setVault('tourPending', false);
+    if (!(await store.getVault(TOUR_SEEN, false))) startTour(farm);
+  }
 }
 
 /** Wire the header photo: fall back to the default on error, pick/replace a photo, remove it. */
@@ -651,7 +718,9 @@ function moreView(ctx) {
     ['/errorlog', 'Error log', 'Recent problems on this device'],
     ['/about', 'About & disclaimer', 'How your records are kept, and what this app is not'],
   ];
-  app.innerHTML = `<h1>More</h1><nav aria-label="More"><ul class="tiles">${tiles.map(([href, title, sub]) => `<li><a href="#${href}"><b>${esc(title)}</b><span class="sub">${esc(sub)}</span></a></li>`).join('')}</ul></nav>`;
+  app.innerHTML = `<h1>More</h1><nav aria-label="More"><ul class="tiles">${tiles.map(([href, title, sub]) => `<li><a href="#${href}"><b>${esc(title)}</b><span class="sub">${esc(sub)}</span></a></li>`).join('')}</ul></nav>
+    <p class="row no-print"><button type="button" class="btn btn-big" id="tourBtn">Show me around the app</button></p>`;
+  app.querySelector('#tourBtn').addEventListener('click', () => startTour(ctx.farm));
 }
 const reviewCountOf = () => store.quarantineList().length;
 let reviewCount = 0;
