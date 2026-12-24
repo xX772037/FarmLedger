@@ -148,6 +148,19 @@ input[type="date"] { min-height: 3.1rem; padding: 0.5rem 0.75rem; border: 2px so
   .hero-text h1 { font-size: 1.6rem; }
 }
 
+/* ---- guided setup wizard ---- */
+.wizard { display: block; }
+.wiz-progress { margin: 0 0 0.75rem; }
+.wiz-step { margin: 0 0 0.35rem; font-weight: 700; color: var(--muted); }
+.wiz-bar { height: 10px; border-radius: 999px; background: var(--surface-2); overflow: hidden; border: 1px solid var(--line); }
+.wiz-bar > span { display: block; height: 100%; background: var(--accent); transition: width 0.2s ease; }
+.wiz-added li .chip { white-space: nowrap; }
+.wiz-summary { font-size: 1.25rem; }
+.wiz-nav { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; justify-content: space-between; margin-top: 1rem; }
+.wiz-nav > :last-child { margin-left: auto; }
+.demo-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; }
+.demo-banner .btn { margin-left: auto; }
+
 /* ---- catalog search + type filter ---- */
 .catalog-tools { display: grid; gap: 0.6rem; margin: 0.25rem 0 0.75rem; }
 .catalog-tools input[type="search"] { width: 100%; min-height: 3rem; padding: 0.5rem 0.9rem; border: 2px solid var(--line); border-radius: 12px; font-size: 1rem; background: var(--surface); color: var(--ink); }

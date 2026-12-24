@@ -20,6 +20,12 @@ import { yearSummary, formatCents, INCOME } from './core/money.js';
 import { isoDay, showDate } from './core/dates.js';
 import { getHeader, headerSrc, setHeader, clearHeader, resizeHeaderPhoto, DEFAULT_HEADER } from './core/header.js';
 import { needsAttention, landTotals, lowOrEmptySupplies, comingUp, recentActivity, isEmptyFarm, gettingStarted } from './core/dashboard.js';
+import { WIZARD_META, STEP_TITLES, wizardSteps, stepPosition, nextStep, prevStep, isWizardStep, firstIncompleteStep, wizardSummary } from './core/wizard.js';
+import { plantingFields, savePlanting, saveApplication, PLANTING } from './modules/crops/crops.js';
+import { animalFields, saveAnimal, saveTreatment, ANIMAL } from './modules/herd/herd.js';
+import { DEMO_NAME, isDemo, findDemoOp } from './core/demo.js';
+import { FARM } from './core/farm.js';
+import { addDays } from './core/dates.js';
 import * as ui from './core/ui.js';
 import './modules/herd/index.js';
 import './modules/crops/index.js';
@@ -90,7 +96,16 @@ async function _render() {
   const path = currentPath();
   const [, first, second] = path.split('/');
   if (!farm && first !== 'setup') return navigate('/setup');
-  if (farm && path === '/setup') return navigate('/');
+  // Setup start screen only makes sense before a farm exists; once there is one, resume an in-progress
+  // wizard (so closing the app mid-setup comes back to it) or go home. /setup/wizard and /setup/new stay.
+  if (farm && first === 'setup' && second !== 'wizard' && second !== 'new' && second !== 'demo') {
+    const w = await store.getMeta(WIZARD_META);
+    return navigate(w && w.opId === farmRec.id && w.status === 'active' ? '/setup/wizard' : '/');
+  }
+  if (farm && path === '/') {
+    const w = await store.getMeta(WIZARD_META);
+    if (w && w.opId === farmRec.id && w.status === 'active') return navigate('/setup/wizard');
+  }
   const ops = farm ? scope(store, farmRec.id) : null;
   const role = currentRole();
   const ctx = { store: ops, farm, opId: farmRec?.id, role, can: action => can(role, action), navigate, ui, snapshot: label => saveSnapshot(store, label) };
@@ -98,7 +113,11 @@ async function _render() {
   // Error boundary: one bad record (e.g. a damaged backup) shows a message for that screen,
   // never leaves the app stuck on "Loading…" or crashes the whole app.
   try {
-    if (first === 'setup') await setupView(second === 'new' && !!farm);
+    if (first === 'setup') {
+      if (second === 'wizard') await wizardView();
+      else if (second === 'demo') await demoView();
+      else await setupView(second === 'new' && !!farm);
+    }
     else if (path === '/') await homeView(ctx);
     else if (first === 'more') moreView(ctx);
     else if (first === 'about') await aboutView(ctx);
@@ -208,25 +227,242 @@ function wireRestore() {
   }));
 }
 
+/** Download a backup of everything on this device, and keep the on-device safety copy up to date. */
+async function downloadBackup(farmName) {
+  const backup = await makeBackup(store);
+  const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 1)], { type: 'application/json' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: backupFileName(farmName) });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  await store.setVault('lastBackupAt', new Date().toISOString());
+  await saveSnapshot(store, 'Manual backup'); // keep the recent backups on-device too
+}
+
 // ---------------------------------------------------------------- screens
 
 async function setupView(another) {
-  app.innerHTML = another
-    ? `<h1>Add another operation</h1>
+  if (another) {
+    // Adding a separate operation from the Farm screen keeps the one-form flow; the new, empty
+    // operation then offers the guided steps from its own getting-started checklist.
+    app.innerHTML = `<h1>Add another operation</h1>
        <p class="lead">A separate farm or ranch, like a family partnership, with its own records. You can switch between them.</p>
        <section class="card">${farmForm(emptyFarm(), 'Start this operation')}</section>
-       <p><a href="#/farm">Cancel</a></p>`
-    : `<h1>Set up your farm</h1>
-       <p class="lead">A few details to start. You can change any of them later on the Farm screen.</p>
-       <section class="card">${farmForm(emptyFarm(), 'Save and start')}</section>
-       ${restoreSection('Moving to a new phone or computer? Restore your backup file here instead of setting up again.')}`;
-  if (!another) wireRestore();
+       <p><a href="#/farm">Cancel</a></p>`;
+    const form = app.querySelector('#farmForm');
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      try { await createOperation(store, readFarmForm(form)); navigate('/'); }
+      catch (err) { farmFieldErrors(form, err); }
+    });
+    return;
+  }
+  // First run. Two ways in: a guided walk-through, or the quick one-form setup. Plus a demo to poke at
+  // and a backup to restore. The quick form stays front-and-centre for people who just want to start.
+  app.innerHTML = `<h1>Set up your farm</h1>
+    <p class="lead">Keep your herd, crops and money on your own phone — no signing up, works with no signal.</p>
+    <section class="card setup-choices no-print">
+      <a class="btn btn-primary btn-big" href="#/setup/wizard">Walk me through it</a>
+      <a class="btn btn-big" href="#/setup/demo">Explore the demo first</a>
+    </section>
+    <p class="sub">…or just fill in the basics and start:</p>
+    <section class="card">${farmForm(emptyFarm(), 'Save and start')}</section>
+    ${restoreSection('Moving to a new phone or computer? Restore your backup file here instead of setting up again.')}`;
+  wireRestore();
   const form = app.querySelector('#farmForm');
   form.addEventListener('submit', async e => {
     e.preventDefault();
-    try { await (another ? createOperation(store, readFarmForm(form)) : saveFarm(store, readFarmForm(form))); navigate('/'); }
+    try { await saveFarm(store, readFarmForm(form)); navigate('/'); }
     catch (err) { farmFieldErrors(form, err); }
   });
+}
+
+// ---------------------------------------------------------------- guided setup wizard
+// A friendly first-time path. Each step reuses the normal add form and the normal validation (so there
+// is no second set of forms to drift), saves straight to real records, and keeps the current step in
+// meta so closing the app mid-setup resumes here. Nothing hard-blocks past the farm name: every step
+// after the first can be skipped and finished later from the home checklist.
+
+const wizardConfig = ops => ({
+  land: { type: LAND, fields: ENTITIES.land.fields, save: d => save(ops, LAND, d), initial: {},
+    lead: 'Add your fields and pastures. Your crop and herd records both point back to these.',
+    rowLabel: r => ENTITIES.land.label(r.data), rowDetail: r => ENTITIES.land.detail(r.data),
+    addLabel: 'Add this field', emptyAdd: 'No land added yet.' },
+  crops: { type: PLANTING, fields: plantingFields, save: d => savePlanting(ops, d), needs: 'land',
+    initial: { status: 'growing', year: String(new Date().getFullYear()) },
+    lead: 'Add what you have planted this year. Pick the field it is on.',
+    rowLabel: r => r.data.crop, rowDetail: r => [r.data.variety, r.data.acres && `${r.data.acres} ac`].filter(Boolean).join(' · '),
+    addLabel: 'Add this crop', emptyAdd: 'No crops added yet.' },
+  herd: { type: ANIMAL, fields: animalFields, save: d => saveAnimal(ops, d), initial: { status: 'current' },
+    lead: 'Add your animals one at a time. You can add weights and treatments later.',
+    rowLabel: r => [r.data.tag, r.data.name].filter(Boolean).join(' · '), rowDetail: r => r.data.breed || '',
+    addLabel: 'Add this animal', emptyAdd: 'No animals added yet.' },
+  supplies: { type: PRODUCT, fields: ENTITIES.product.fields, save: d => save(ops, PRODUCT, d), initial: {},
+    lead: 'Add vaccines, medicine, chemicals, seed or fertilizer you keep on hand. You can also pick from the catalog.',
+    rowLabel: r => r.data.name, rowDetail: r => ENTITIES.product.detail(r.data),
+    addLabel: 'Add this supply', emptyAdd: 'No supplies added yet.', catalog: true },
+});
+
+/** Counts used to resume at the first empty step. */
+async function wizardCounts(ops) {
+  const [land, plantings, animals, products] = await Promise.all([
+    ops.list(LAND), ops.list(PLANTING), ops.list(ANIMAL), ops.list(PRODUCT),
+  ]);
+  return { land: land.length, plantings: plantings.length, animals: animals.length, products: products.length };
+}
+
+function wizardShell(farm, step, body) {
+  const { number, total } = stepPosition(farm, step);
+  const pct = Math.round((number / total) * 100);
+  return `<div class="wizard">
+    <div class="wiz-progress no-print"><p class="wiz-step">Step ${number} of ${total}</p>
+      <div class="wiz-bar" role="progressbar" aria-valuenow="${number}" aria-valuemin="1" aria-valuemax="${total}"><span style="width:${pct}%"></span></div></div>
+    <h1>${esc(STEP_TITLES[step])}</h1>
+    ${body}</div>`;
+}
+
+async function wizardView() {
+  const farmRec = await getFarm(store);
+  if (!farmRec) return wizardFarmStep(null); // first run: the farm step creates the operation
+  const opId = farmRec.id, farm = farmRec.data, ops = scope(store, opId);
+  const w = await store.getMeta(WIZARD_META);
+  let step = w && w.opId === opId && isWizardStep(farm, w.step) ? w.step : null;
+  if (!step) step = firstIncompleteStep(farm, await wizardCounts(ops)); // resume at the first empty step
+  // Being on the wizard means it is active again — so a plain "/" bounces back here until paused/finished.
+  await store.setMeta(WIZARD_META, { opId, step, status: 'active' });
+  if (step === 'finish') return wizardFinishStep(ops, farm, opId);
+  return wizardEntityStep(ops, farm, opId, step);
+}
+
+const setWizardStep = async (opId, step) => { await store.setMeta(WIZARD_META, { opId, step, status: 'active' }); render(); };
+const pauseWizard = async (opId, step) => { await store.setMeta(WIZARD_META, { opId, step, status: 'paused' }); navigate('/'); };
+const finishWizard = async () => { await store.setMeta(WIZARD_META, null); navigate('/'); };
+
+function wizardFarmStep(farmRec) {
+  const farm = farmRec ? farmRec.data : emptyFarm();
+  app.innerHTML = wizardShell(farm, 'farm', `
+    <p class="lead">Tell us about your place. You can change any of this later on the Farm screen.</p>
+    <section class="card">${farmForm(farm, 'Continue')}</section>
+    <p class="no-print"><a href="#/setup">← Back</a></p>`);
+  const form = app.querySelector('#farmForm');
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      const rec = await saveFarm(store, readFarmForm(form)); // creates the first operation
+      await setWizardStep(rec.id, 'land');
+    } catch (err) { farmFieldErrors(form, err); }
+  });
+}
+
+async function wizardEntityStep(ops, farm, opId, step) {
+  const cfg = wizardConfig(ops)[step];
+  const land = await ops.list(LAND);
+  const refs = { [LAND]: land.map(r => ({ id: r.id, label: r.data.name })) };
+  const existing = await ops.list(cfg.type);
+  const back = prevStep(farm, step), fwd = nextStep(farm, step);
+  const added = existing.length
+    ? `<ul class="rows plain wiz-added">${existing.map(r => `<li><span><b>${esc(cfg.rowLabel(r))}</b>${cfg.rowDetail(r) ? ` <span class="sub">${esc(cfg.rowDetail(r))}</span>` : ''}</span><span class="chip">Added ✓</span></li>`).join('')}</ul>`
+    : `<p class="sub">${esc(cfg.emptyAdd)}</p>`;
+  const needLand = cfg.needs === 'land' && land.length === 0;
+  app.innerHTML = wizardShell(farm, step, `
+    <p class="lead">${esc(cfg.lead)}</p>
+    ${needLand ? '<div class="note warn">Add a field or pasture first — tap Back a step. You can also skip this for now.</div>' : ''}
+    <section class="card"><h2>Added so far</h2>${added}</section>
+    ${cfg.catalog ? `<p class="no-print"><a href="#/crops/catalog">Or pick from the input catalog →</a></p>` : ''}
+    <section class="card"><h2>Add ${esc(STEP_TITLES[step].replace(/^Your /, '').toLowerCase())}</h2>
+      <form id="wizForm" novalidate>${ui.fieldsHTML(cfg.fields, cfg.initial || {}, { refs })}
+        <div class="row"><button type="submit" class="btn btn-primary btn-big">${esc(cfg.addLabel)}</button><span class="saved" id="wizSaved" role="status"></span></div>
+      </form></section>
+    <div class="wiz-nav no-print">
+      ${back ? `<button type="button" class="btn" id="wizBack">← Back</button>` : '<span></span>'}
+      <button type="button" class="btn" id="wizSkip">Skip for now</button>
+      <button type="button" class="btn btn-primary" id="wizNext">Continue →</button>
+    </div>
+    <p class="no-print wiz-exit"><a href="#" id="wizExit">Finish setting up later — go to my dashboard</a></p>`);
+  const form = app.querySelector('#wizForm');
+  ui.liveFields(form, cfg.fields);
+  app.querySelector('#wizExit').addEventListener('click', e => { e.preventDefault(); pauseWizard(opId, step); });
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      await cfg.save(ui.readFields(form, cfg.fields));
+      render(); // redraw the step: the new record joins the list and the form clears
+    } catch (err) { showErrors(form, err.fields || { [cfg.fields[0].key]: err.message }); }
+  });
+  app.querySelector('#wizBack')?.addEventListener('click', () => setWizardStep(opId, back));
+  app.querySelector('#wizSkip').addEventListener('click', () => setWizardStep(opId, fwd));
+  app.querySelector('#wizNext').addEventListener('click', () => setWizardStep(opId, fwd));
+}
+
+async function wizardFinishStep(ops, farm, opId) {
+  const [land, plantings, animals, products] = await Promise.all([
+    ops.list(LAND), ops.list(PLANTING), ops.list(ANIMAL), ops.list(PRODUCT),
+  ]);
+  const acres = land.reduce((t, r) => t + (Number(r.data.acres) || 0), 0);
+  const summary = wizardSummary({
+    acres, fields: land.length, plantings: plantings.length,
+    head: animals.filter(a => a.data.status === 'current').length, supplies: products.length,
+  });
+  const back = prevStep(farm, 'finish');
+  app.innerHTML = wizardShell(farm, 'finish', `
+    <p class="lead wiz-summary"><b>${esc(farm.name)}:</b> ${esc(summary)}</p>
+    <section class="card"><h2>One last thing — back up</h2>
+      <p>Your records live on this device. Download a backup file and keep it somewhere safe (your email or a USB stick), so you never lose them if the phone does.</p>
+      <div class="row"><button type="button" class="btn btn-primary btn-big" id="wizBackup">Download a backup</button><span class="saved" id="wizBackupDone" role="status"></span></div>
+    </section>
+    <div class="wiz-nav no-print">
+      ${back ? `<button type="button" class="btn" id="wizBack">← Back</button>` : '<span></span>'}
+      <button type="button" class="btn btn-primary btn-big" id="wizDone">Go to my dashboard</button>
+    </div>`);
+  app.querySelector('#wizBack')?.addEventListener('click', () => setWizardStep(opId, back));
+  app.querySelector('#wizDone').addEventListener('click', finishWizard);
+  app.querySelector('#wizBackup').addEventListener('click', async () => {
+    await downloadBackup(farm.name);
+    const done = app.querySelector('#wizBackupDone'); if (done) done.textContent = 'Saved ✓';
+  });
+}
+
+// ---------------------------------------------------------------- demo operation
+// A ready-made farm to look around before setting up a real one. It is a separate operation (its own
+// opId), built once and reused, so nothing in it can mix into a real operation. The dashboard and header
+// show a clear "Demo" banner (see homeView), and the Farm screen offers to remove it.
+
+async function demoView() {
+  let demo = await findDemoOp(store);
+  if (!demo) demo = await buildDemo();
+  await switchOperation(store, demo.id);
+  await store.setMeta(WIZARD_META, null); // never resume a half-finished real setup into the demo
+  navigate('/');
+}
+
+/** Seed the demo operation with real-looking records, using the same save paths as real data. */
+async function buildDemo() {
+  const rec = await createOperation(store, { name: DEMO_NAME, ownerName: 'Demo User', state: 'SD', county: 'Brookings', crops: true, livestock: true, acres: 480 });
+  await store.put(FARM, { ...rec.data, demo: true }, { id: rec.id }); // flag it (the flag isn't part of the form schema)
+  const ops = scope(store, rec.id);
+  const today = isoDay();
+
+  const north = await save(ops, LAND, { name: 'North 80', kind: 'field', acres: 80, owner: 'owned' });
+  const home = await save(ops, LAND, { name: 'Home quarter', kind: 'field', acres: 160, owner: 'owned' });
+  const creek = await save(ops, LAND, { name: 'Creek pasture', kind: 'pasture', acres: 240, owner: 'rented' });
+
+  const roundup = await save(ops, PRODUCT, { name: 'Roundup PowerMAX 3', kind: 'chemical', unit: 'gal', reiHours: 4, phiDays: 7, notes: 'Bayer · Glyphosate · Confirm rates on the label.' });
+  const vision = await save(ops, PRODUCT, { name: 'Vision 7 (demo)', kind: 'vaccine', unit: 'dose', meatWithdrawalDays: 21, notes: 'Blackleg 7-way. Confirm withdrawal on the label.' });
+  await save(ops, PRODUCT, { name: 'Corn seed', kind: 'seed', unit: 'unit' });
+
+  const corn = await savePlanting(ops, { fieldId: north.id, crop: 'Corn', variety: 'DKC62-08', acres: 80, planted: addDays(today, -40) });
+  await savePlanting(ops, { fieldId: home.id, crop: 'Soybeans', variety: 'Asgrow AG13', acres: 160, planted: addDays(today, -35) });
+  await saveApplication(ops, corn, { date: today, productId: roundup.id, pest: 'Waterhemp', applicatorName: 'Demo User', acres: 80 }); // sets re-entry + pre-harvest
+
+  const a202 = await saveAnimal(ops, { tag: '202', name: 'Big Red', sex: 'cow', breed: 'Angus', groupId: creek.id });
+  await saveAnimal(ops, { tag: '118', sex: 'heifer', breed: 'Red Angus', groupId: creek.id });
+  await saveAnimal(ops, { tag: '7', sex: 'bull', breed: 'Angus', groupId: creek.id });
+  await saveTreatment(ops, a202, { date: today, productId: vision.id, reason: 'Blackleg booster', route: 'SQ' }); // sets meat withdrawal
+
+  await save(ops, MONEY, { date: addDays(today, -20), direction: 'income', category: 'Cattle sales', cents: 182500 });
+  await save(ops, MONEY, { date: addDays(today, -10), direction: 'expense', category: 'Feed and hay', cents: 42000 });
+  await save(ops, REMINDER, { title: 'Preg check the heifers', due: addDays(today, 12) });
+
+  return store.get(FARM, rec.id);
 }
 
 // ---------------------------------------------------------------- home dashboard
@@ -351,13 +587,25 @@ async function homeView(ctx) {
   const src = headerRec?.data?.dataUrl || DEFAULT_HEADER;
   const where = [countyLabel(farm.county), farm.state].filter(Boolean).join(', ');
 
+  const demoBanner = isDemo(farm)
+    ? `<div class="note demo-banner no-print"><b>You're exploring the demo.</b> Tap around — nothing here is your real farm.
+        <a class="btn btn-primary" href="#/setup/new">Set up my own farm</a></div>`
+    : '';
+  const wiz = await store.getMeta(WIZARD_META);
+  const resumeBanner = !isDemo(farm) && wiz && wiz.opId === ctx.opId && wiz.status === 'paused'
+    ? `<div class="note demo-banner no-print"><b>You paused the setup walk-through.</b> Pick up where you left off any time.
+        <a class="btn btn-primary" href="#/setup/wizard">Finish setting up</a></div>`
+    : '';
+
   app.innerHTML = `${heroHTML(farm, src, !!headerRec, today)}
+    ${demoBanner}${resumeBanner}
     <p class="lead home-who">${esc(farm.ownerName)}${where ? ` · ${esc(where)}` : ''}</p>
     ${operations.length > 1 ? `<label class="field switcher"><span>Operation</span><select id="opSwitch">${operations.map(o => `<option value="${esc(o.id)}"${o.id === ctx.opId ? ' selected' : ''}>${esc(o.data.name)}</option>`).join('')}</select></label>` : ''}
     ${reviewCount ? `<p class="note warn no-print"><a href="#/review">${reviewCount} record${reviewCount === 1 ? '' : 's'} need review</a> — hidden from your lists because of a problem.</p>` : ''}
     ${!store.persistent ? '<p class="note warn no-print">This browser may clear records when space is low. Download a backup to keep them safe. <a href="#/backup">Backup</a></p>' : ''}
     ${empty
       ? `${checklistHTML(gettingStarted({ hasLand, hasCropOrAnimal, hasActivity, hasBackup: !!lastBackup, grows: farm.crops, runsLivestock: farm.livestock }))}
+         <p class="no-print wiz-resume"><a href="#/setup/wizard">Walk me through setup, step by step →</a></p>
          ${quickHTML(quick)}`
       : `${attention.length ? attentionHTML(attention) : ''}
          ${glanceHTML(glance)}
@@ -632,13 +880,7 @@ async function backupView(ctx) {
     ${restoreSection('Replaces everything on this device with what is in the file. Use it on a new phone, or after losing one. A snapshot is saved first.')}`;
   app.querySelector('#download').addEventListener('click', async () => {
     try {
-      const backup = await makeBackup(store);
-      const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 1)], { type: 'application/json' }));
-      const a = Object.assign(document.createElement('a'), { href: url, download: backupFileName(ctx.farm.name) });
-      document.body.append(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      await store.setVault('lastBackupAt', new Date().toISOString());
-      await saveSnapshot(store, 'Manual backup'); // keep the recent backups on-device too
+      await downloadBackup(ctx.farm.name);
       const sub = app.querySelector('#dlTitle')?.closest('.card')?.querySelector('.sub');
       if (sub) sub.textContent = `Last backup: ${new Date().toLocaleDateString()}.`;
     } catch (x) { logError(store, 'backup', x.message); }
