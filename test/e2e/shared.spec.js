@@ -147,7 +147,7 @@ test('supplies: label details by kind, stock in and out, on hand and lot numbers
   await expect(page.locator('.rows li')).toContainText(['38 doses on hand']);
 });
 
-test('reminders show on Today, overdue ones first, and can be marked done from there', async ({ page }) => {
+test('reminders surface on the home dashboard, overdue first, and can be marked done from the record', async ({ page }) => {
   await setUp(page);
   await page.getByRole('link', { name: 'Add a reminder' }).click();
   await page.getByLabel('What').fill('Preg check the heifers');
@@ -158,14 +158,22 @@ test('reminders show on Today, overdue ones first, and can be marked done from t
   await page.getByLabel('When').fill('2020-03-01');
   await page.getByRole('button', { name: 'Save' }).click();
 
+  // home now lists both reminders under "Needs attention", the overdue one first
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
-  const today = page.locator('.today li');
-  await expect(today).toHaveCount(2);
-  await expect(today.first()).toContainText('Pay cash rent');
-  await expect(today.first()).toContainText('was due Mar 1, 2020');
-  await today.first().getByRole('button', { name: 'Done' }).click();
-  await expect(today).toHaveCount(1);
-  await expect(today).toContainText('Preg check the heifers');
+  const att = page.locator('.att-list li');
+  await expect(att.first()).toContainText('Pay cash rent');
+  await expect(att.first()).toContainText('overdue');
+  await expect(att.filter({ hasText: 'Preg check the heifers' })).toBeVisible();
+
+  // tap the overdue row through to its record and mark it done there
+  await att.first().getByRole('link').click();
+  await page.getByLabel('Done').check();
+  await page.getByRole('button', { name: 'Save' }).click();
+
+  // back home it's gone; the other reminder remains
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
+  await expect(page.locator('.att-list')).not.toContainText('Pay cash rent');
+  await expect(page.locator('.att-list')).toContainText('Preg check the heifers');
 
   await openMore(page, 'Reminders');
   await expect(page.getByRole('heading', { name: 'Done' })).toBeVisible();

@@ -50,6 +50,43 @@ export default registerModule({
     }];
   },
 
+  // Home dashboard: this module's stat card, withdrawal alerts, recent treatments/weights and quick-add.
+  // Read-only over stored records; it reuses activeWithdrawals/summarize rather than recomputing dates.
+  async dashboard(ctx) {
+    const ops = ctx.store, today = isoDay();
+    const animals = await ops.list(ANIMAL);
+    const landById = Object.fromEntries((await ops.list(LAND)).map(l => [l.id, l.data.name]));
+    const products = Object.fromEntries((await ops.list(PRODUCT)).map(p => [p.id, p.data.name]));
+    const animalById = Object.fromEntries(animals.map(a => [a.id, a]));
+    const treatments = await ops.list(TREATMENT);
+    const weights = await ops.list(WEIGHT);
+    const sum = summarize(animals, landById);
+    const due = await activeWithdrawals(ops, today);
+    const withdrawals = due.map(d => {
+      const t = treatments.find(x => x.data.animalId === d.animal.id && x.data.meatUntil === d.until);
+      return {
+        tag: `${d.animal.data.tag}${d.animal.data.name ? ` (${d.animal.data.name})` : ''}`,
+        product: t ? products[t.data.productId] || '' : '', until: d.until,
+        href: `#/herd/a/${encodeURIComponent(d.animal.id)}`,
+      };
+    });
+    const tagOf = id => animalById[id]?.data.tag || '';
+    const recent = [
+      ...treatments.map(t => ({ date: t.data.date, ts: t.createdAt, href: `#/herd/a/${encodeURIComponent(t.data.animalId)}`,
+        text: `Treated ${tagOf(t.data.animalId)}${products[t.data.productId] ? ` — ${products[t.data.productId]}` : ''}${t.data.reason ? ` (${t.data.reason})` : ''}` })),
+      ...weights.map(w => ({ date: w.data.date, ts: w.createdAt, href: `#/herd/a/${encodeURIComponent(w.data.animalId)}`,
+        text: `Weighed ${tagOf(w.data.animalId)} — ${w.data.lb} lb` })),
+    ];
+    const current = animals.filter(a => a.data.status === 'current');
+    const addHref = current.length === 1 ? `#/herd/a/${encodeURIComponent(current[0].id)}` : current.length ? '#/herd' : '#/herd/new';
+    return {
+      glance: { key: 'head', label: 'Head count', value: sum.head, sub: sum.byGroup.length ? `${sum.byGroup.length} group${sum.byGroup.length === 1 ? '' : 's'}` : '', href: '#/herd', zero: sum.head === 0, emptyText: 'No livestock yet — add your first head' },
+      withdrawals, recent,
+      quickAdd: [{ label: 'Record a treatment', href: addHref, need: current.length ? '' : 'No animals yet' }],
+      hasRecords: animals.length > 0,
+    };
+  },
+
   async render(el, ctx) {
     const [screen, id, sub] = ctx.path;
     if (screen === 'a' && id) return animalPage(el, ctx, id, sub);

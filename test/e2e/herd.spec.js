@@ -85,9 +85,9 @@ test('treating from Supplies sets a withdrawal reminder that shows on Today', as
   await expect(page.getByText('In withdrawal.', { exact: false })).toBeVisible();
   await expect(page.locator('.card', { hasText: 'Treatments' })).toContainText('clears');
 
-  // Today surfaces it (the clear date is 21 days out, so it rides the module line, not the 7-day reminder window)
+  // the home dashboard surfaces it under "Needs attention"
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
-  await expect(page.getByText(/head still in withdrawal/)).toBeVisible();
+  await expect(page.getByText(/in withdrawal.*do not ship/)).toBeVisible();
   expect(errors).toEqual([]);
 });
 

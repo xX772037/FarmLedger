@@ -93,7 +93,7 @@ test('an application from Supplies sets a re-entry reminder shown on Today', asy
   await expect(page.getByText(/harvest after/)).toBeVisible();
 
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
-  await expect(page.getByText(/field.* in re-entry/)).toBeVisible();
+  await expect(page.getByText(/in re-entry.*stay out/)).toBeVisible();
   expect(errors).toEqual([]);
 });
 

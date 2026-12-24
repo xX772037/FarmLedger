@@ -9,7 +9,7 @@ import {
   PLANTING, APPLICATION, HARVEST, STATUS,
   plantingFields, applicationFields, harvestFields, saleFields,
   savePlanting, saveApplication, removeApplication, saveHarvest, recordSale,
-  activeReentry, summarize, showDate,
+  activeReentry, activePreharvest, summarize, showDate,
 } from './crops.js';
 import { CATALOG_SECTIONS, catalogItems, addedNames, addSupplyFromCatalog, rupNoteFor, rupNoteForName } from './catalog.js';
 
@@ -37,6 +37,42 @@ export default registerModule({
     const due = await activeReentry(ctx.store, isoDay());
     if (!due.length) return [];
     return [{ text: `${due.length} field${due.length > 1 ? 's' : ''} in re-entry — stay out (first clears ${showDate(due[0].until)})`, href: '#/crops' }];
+  },
+
+  // Home dashboard: this module's stat card, re-entry/pre-harvest alerts, recent sprays/harvests and
+  // quick-add. Read-only; reuses activeReentry/activePreharvest/summarize rather than recomputing dates.
+  async dashboard(ctx) {
+    const ops = ctx.store, today = isoDay();
+    const plantings = await ops.list(PLANTING);
+    const fieldById = Object.fromEntries((await ops.list(LAND)).map(l => [l.id, l.data.name]));
+    const products = Object.fromEntries((await ops.list(PRODUCT)).map(p => [p.id, p.data.name]));
+    const plantingById = Object.fromEntries(plantings.map(p => [p.id, p]));
+    const apps = await ops.list(APPLICATION);
+    const harvests = await ops.list(HARVEST);
+    const year = new Date().getFullYear();
+    const growingThisYear = plantings.filter(p => p.data.status === 'growing' && Number(p.data.year) === year);
+    const acres = Math.round(growingThisYear.reduce((s, p) => s + (Number(p.data.acres) || 0), 0) * 10) / 10;
+    const prodFor = (plantingId, field, val) => {
+      const a = apps.find(x => x.data.plantingId === plantingId && x.data[field] === val);
+      return a ? products[a.data.productId] || '' : '';
+    };
+    const reentries = (await activeReentry(ops, today)).map(d => ({ name: d.name, product: prodFor(d.planting.id, 'reiUntil', d.until), until: d.until, href: `#/crops/p/${encodeURIComponent(d.planting.id)}` }));
+    const preharvests = (await activePreharvest(ops, today)).map(d => ({ name: d.name, product: prodFor(d.planting.id, 'phiUntil', d.until), until: d.until, href: `#/crops/p/${encodeURIComponent(d.planting.id)}` }));
+    const nameOf = pid => { const p = plantingById[pid]; return p ? (fieldById[p.data.fieldId] || p.data.crop) : ''; };
+    const recent = [
+      ...apps.map(a => ({ date: a.data.date, ts: a.createdAt, href: `#/crops/p/${encodeURIComponent(a.data.plantingId)}`,
+        text: `Sprayed ${nameOf(a.data.plantingId)}${products[a.data.productId] ? ` — ${products[a.data.productId]}` : ''}${a.data.pest ? ` (${a.data.pest})` : ''}` })),
+      ...harvests.map(h => ({ date: h.data.date, ts: h.createdAt, href: `#/crops/p/${encodeURIComponent(h.data.plantingId)}`,
+        text: `Harvested ${nameOf(h.data.plantingId)} — ${h.data.yieldAmount} ${h.data.unit}` })),
+    ];
+    const growing = plantings.filter(p => p.data.status === 'growing');
+    const addHref = growing.length === 1 ? `#/crops/p/${encodeURIComponent(growing[0].id)}` : growing.length ? '#/crops' : '#/crops/new';
+    return {
+      glance: { key: 'crops', label: 'Crops this year', value: growingThisYear.length, sub: acres ? `${acres} ac planted` : '', href: '#/crops', zero: growingThisYear.length === 0, emptyText: 'Nothing growing yet — add a planting' },
+      reentries, preharvests, recent,
+      quickAdd: [{ label: 'Record a spray', href: addHref, need: growing.length ? '' : 'No plantings yet' }],
+      hasRecords: plantings.length > 0,
+    };
   },
 
   async render(el, ctx) {

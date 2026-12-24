@@ -15,10 +15,11 @@ import { modulesFor, moduleByRoute, ready } from './core/modules.js';
 import { accountStatus } from './core/account.js';
 import { can, currentRole } from './core/permissions.js';
 import { ENTITIES, LAND, CONTACT, PRODUCT, STOCK, MONEY, REMINDER, save } from './core/entities.js';
-import { todayList } from './core/reminders.js';
 import { onHand, lotsOf } from './core/inventory.js';
 import { yearSummary, formatCents, INCOME } from './core/money.js';
 import { isoDay, showDate } from './core/dates.js';
+import { getHeader, headerSrc, setHeader, clearHeader, resizeHeaderPhoto, DEFAULT_HEADER } from './core/header.js';
+import { needsAttention, landTotals, lowOrEmptySupplies, comingUp, recentActivity, isEmptyFarm, gettingStarted } from './core/dashboard.js';
 import * as ui from './core/ui.js';
 import './modules/herd/index.js';
 import './modules/crops/index.js';
@@ -216,43 +217,156 @@ async function setupView(another) {
   });
 }
 
+// ---------------------------------------------------------------- home dashboard
+// A read-only dashboard over records already stored, plus navigation shortcuts. It reuses the modules'
+// own withdrawal / re-entry / pre-harvest calculations (module.dashboard) and the shared helpers in
+// core/dashboard.js; it never changes the data model or recomputes those dates differently.
+
+const levelClass = l => (l === 'red' ? 'att-red' : 'att-amber');
+
+function heroHTML(farm, src, hasCustom, today) {
+  // The header photo, with the operation name and today's date over a dark scrim. The <img> falls back
+  // to the bundled default on error (wired in JS — inline handlers are blocked by the CSP).
+  return `<section class="hero" aria-label="Farm header">
+    <img class="hero-img" id="heroImg" src="${esc(src)}" alt="" data-default="${esc(DEFAULT_HEADER)}">
+    <div class="hero-scrim"></div>
+    <div class="hero-text"><h1>${esc(farm.name)}</h1><p>${esc(showDate(today))}</p></div>
+    <div class="hero-actions no-print">
+      <label class="btn hero-btn" for="heroFile">Change photo</label>
+      <input type="file" id="heroFile" accept="image/*" capture="environment" hidden>
+      ${hasCustom ? '<button type="button" class="btn hero-btn" id="heroRemove">Remove photo</button>' : ''}
+    </div>
+    <p class="error no-print" id="heroErr" role="alert" hidden></p>
+  </section>`;
+}
+
+const attentionHTML = rows => `<section class="card attention" aria-labelledby="attTitle"><h2 id="attTitle">Needs attention</h2>
+  <ul class="att-list">${rows.map(r => `<li class="${levelClass(r.level)}"><a href="${esc(r.href)}">${esc(r.text)}</a></li>`).join('')}</ul></section>`;
+
+function glanceHTML(cards) {
+  const card = c => c.money
+    ? `<a class="stat stat-wide" href="${esc(c.href)}"><span class="stat-label">Money this year</span>
+        <span class="stat-money"><span>In ${esc(formatCents(c.income))}</span><span>Out ${esc(formatCents(c.expense))}</span><span class="net">Net ${esc(formatCents(c.net))}</span></span></a>`
+    : `<a class="stat" href="${esc(c.href)}"><span class="stat-label">${esc(c.label)}</span>
+        ${c.zero ? `<span class="stat-empty">${esc(c.empty)}</span>` : `<span class="stat-value">${esc(c.value)}</span>${c.sub ? `<span class="stat-sub">${esc(c.sub)}</span>` : ''}`}</a>`;
+  return `<section aria-labelledby="glanceTitle"><h2 id="glanceTitle" class="sr-head">At a glance</h2>
+    <div class="stats">${cards.map(card).join('')}</div></section>`;
+}
+
+const quickHTML = items => `<section aria-labelledby="quickTitle"><h2 id="quickTitle" class="sr-head">Quick add</h2>
+  <div class="quick">${items.map(q => `<a class="btn btn-primary btn-big quick-btn" href="${esc(q.href)}">${esc(q.label)}${q.need ? `<small>${esc(q.need)}</small>` : ''}</a>`).join('')}</div></section>`;
+
+const comingHTML = items => `<section class="card" aria-labelledby="comingTitle"><h2 id="comingTitle">Coming up</h2>
+  <ul class="rows">${items.map(i => `<li><a href="${esc(i.href)}"><b>${esc(showDate(i.date))}</b><span class="sub">${esc(i.text)}</span></a></li>`).join('')}</ul></section>`;
+
+const recentHTML = items => `<section class="card" aria-labelledby="recentTitle"><h2 id="recentTitle">Recent activity</h2>
+  <ul class="rows">${items.map(i => `<li><a href="${esc(i.href)}"><b>${esc(showDate(i.date))}</b><span class="sub">${esc(i.text)}</span></a></li>`).join('')}</ul></section>`;
+
+const checklistHTML = steps => `<section class="card" aria-labelledby="startTitle"><h2 id="startTitle">Getting started</h2>
+  <p class="sub">A few steps to set up your records. Each one checks off on its own as you go.</p>
+  <ul class="checklist">${steps.map(s => `<li class="${s.done ? 'done' : ''}">${s.done ? '<span class="tick" aria-hidden="true">✓</span>' : '<span class="tick" aria-hidden="true">○</span>'}
+    ${s.done ? `<span>${esc(s.label)}</span>` : `<a href="${esc(s.href)}">${esc(s.label)}</a>`}</li>`).join('')}</ul></section>`;
+
 async function homeView(ctx) {
   const { farm, store: ops } = ctx;
   const mods = modulesFor(farm);
   const operations = await listOperations(store);
-  const due = todayList(await ops.list(REMINDER), isoDay());
-  const extra = (await Promise.all(mods.filter(m => typeof m.today === 'function').map(m => m.today(ctx)))).flat();
-  const status = accountStatus({ persistent: store.persistent, pending: await store.pendingChanges() });
-  const where = [farm.county && `${farm.county} County`, farm.state].filter(Boolean).join(', ');
-  const item = (r, cls) => `<li class="${cls}"><span><b>${esc(r.data.title)}</b><span class="sub"> · ${cls === 'overdue' ? 'was due ' : ''}${esc(showDate(r.data.due))}</span></span>
-      <button type="button" class="btn" data-done="${esc(r.id)}" aria-label="Mark done: ${esc(r.data.title)}">Done</button></li>`;
-  const anything = due.overdue.length + due.today.length + due.soon.length + extra.length;
+  const today = isoDay();
+
+  // Shared data, read once (no per-row storage reads).
+  const openReminders = (await ops.list(REMINDER)).filter(r => !r.data.done);
+  const userReminders = openReminders.filter(r => !r.data.source); // module-made ones surface via withdrawal/REI/PHI + Coming up
+  const products = await ops.list(PRODUCT);
+  const stock = await ops.list(STOCK);
+  const haveMap = onHand(stock.map(s => s.data));
+  const usedIds = new Set(stock.map(s => s.data.productId));
+  const land = await ops.list(LAND);
+  const money = ctx.can('money') ? await ops.list(MONEY) : [];
+  const year = String(new Date().getFullYear());
+  const msum = yearSummary(money.map(m => m.data), year);
   const lastBackup = await store.getVault('lastBackupAt', null);
-  const backupDays = lastBackup ? Math.floor((Date.now() - new Date(lastBackup).getTime()) / 86400000) : null;
-  const backupDue = backupOverdue(lastBackup);
-  app.innerHTML = `<div><h1>${esc(farm.name)}</h1><p class="lead">${esc(farm.ownerName)}${where ? ` · ${esc(where)}` : ''}</p>
-      ${operations.length > 1 ? `<label class="field switcher"><span>Operation</span><select id="opSwitch">${operations.map(o => `<option value="${esc(o.id)}"${o.id === ctx.opId ? ' selected' : ''}>${esc(o.data.name)}</option>`).join('')}</select></label>` : ''}</div>
+
+  // Each module's contribution (its stat card, withdrawal/REI/PHI alerts, recent records, quick-add).
+  const dmods = mods.filter(m => typeof m.dashboard === 'function');
+  const contrib = await Promise.all(dmods.map(m => m.dashboard(ctx)));
+  const withdrawals = contrib.flatMap(c => c.withdrawals || []);
+  const reentries = contrib.flatMap(c => c.reentries || []);
+  const preharvests = contrib.flatMap(c => c.preharvests || []);
+
+  // Needs attention.
+  const attention = needsAttention({
+    reminders: userReminders, today, withdrawals, reentries, preharvests,
+    supplies: lowOrEmptySupplies(products, haveMap, usedIds),
+    backup: { overdue: backupOverdue(lastBackup), lastIso: lastBackup, href: '#/backup' },
+  });
+
+  // At a glance: land, then each module's stat card (head, crops), then money.
+  const lt = landTotals(land);
+  const glance = [{ label: 'Land', value: `${lt.acres} ac`, sub: `${lt.fields} field${lt.fields === 1 ? '' : 's'}`, href: '#/land', zero: lt.fields === 0, empty: 'No land yet — add your first field' }];
+  for (const c of contrib) if (c.glance) glance.push({ label: c.glance.label, value: c.glance.value, sub: c.glance.sub, href: c.glance.href, zero: c.glance.zero, empty: c.glance.emptyText });
+  if (ctx.can('money')) glance.push({ money: true, income: msum.income, expense: msum.expense, net: msum.net, href: '#/money' });
+
+  // Quick add: spray, treatment (from modules), then sale/expense and reminder.
+  const rank = q => (/spray/i.test(q.label) ? 0 : /treatment/i.test(q.label) ? 1 : 2);
+  const quick = contrib.flatMap(c => c.quickAdd || []).sort((a, b) => rank(a) - rank(b));
+  if (ctx.can('money')) quick.push({ label: 'Add a sale or expense', href: '#/money/new' });
+  quick.push({ label: 'Add a reminder', href: '#/reminders/new' });
+
+  // Coming up: the one chronological timeline from open reminders (which already include the modules'
+  // withdrawal/REI/PHI clear dates), soonest first.
+  const coming = comingUp(openReminders.map(r => ({ date: r.data.due, text: r.data.title, href: `#/reminders/${encodeURIComponent(r.id)}` })), today, 5);
+
+  // Recent activity: module records (treatments, sprays, harvests, weights) plus money entries.
+  const moneyRecent = money.map(m => ({ date: m.data.date, ts: m.createdAt, href: `#/money/${encodeURIComponent(m.id)}`,
+    text: `${m.data.direction === INCOME ? '+' : '−'}${formatCents(m.data.cents)} · ${m.data.category || ''}${m.data.note ? ` — ${String(m.data.note).split('\n')[0]}` : ''}` }));
+  const allRecent = [...contrib.flatMap(c => c.recent || []), ...moneyRecent];
+  const recent = recentActivity(allRecent, 5);
+
+  // Empty operation → a getting-started checklist instead of empty sections. A reminder on its own
+  // counts as a start, so the dashboard (not the checklist) shows once there's anything to surface.
+  const hasLand = land.length > 0;
+  const hasCropOrAnimal = contrib.some(c => c.hasRecords);
+  const hasActivity = allRecent.length > 0;
+  const empty = isEmptyFarm({ hasLand, hasCropOrAnimal, hasActivity: hasActivity || openReminders.length > 0 });
+
+  const headerRec = await getHeader(ops);
+  const src = headerRec?.data?.dataUrl || DEFAULT_HEADER;
+  const where = [farm.county && `${farm.county} County`, farm.state].filter(Boolean).join(', ');
+
+  app.innerHTML = `${heroHTML(farm, src, !!headerRec, today)}
+    <p class="lead home-who">${esc(farm.ownerName)}${where ? ` · ${esc(where)}` : ''}</p>
+    ${operations.length > 1 ? `<label class="field switcher"><span>Operation</span><select id="opSwitch">${operations.map(o => `<option value="${esc(o.id)}"${o.id === ctx.opId ? ' selected' : ''}>${esc(o.data.name)}</option>`).join('')}</select></label>` : ''}
     ${reviewCount ? `<p class="note warn no-print"><a href="#/review">${reviewCount} record${reviewCount === 1 ? '' : 's'} need review</a> — hidden from your lists because of a problem.</p>` : ''}
-    ${backupDue ? `<p class="note warn no-print">${lastBackup ? `Last backup: ${esc(new Date(lastBackup).toLocaleDateString())} (${backupDays} days ago).` : 'You haven’t backed up yet.'} <a href="#/backup">Back up now</a></p>` : ''}
-    <section class="card" aria-labelledby="todayTitle"><h2 id="todayTitle">Today</h2>
-      ${anything ? `<ul class="today">
-          ${due.overdue.map(r => item(r, 'overdue')).join('')}${due.today.map(r => item(r, 'due')).join('')}${due.soon.map(r => item(r, 'soon')).join('')}
-          ${extra.map(t => `<li>${t.href ? `<a href="${esc(t.href)}">${esc(t.text)}</a>` : esc(t.text)}</li>`).join('')}</ul>`
-        : '<p class="sub">Nothing due in the next week. Things like preg checks, withdrawal dates and spray windows will show here.</p>'}
-      <div class="row"><a class="btn" href="#/reminders/new">Add a reminder</a></div>
-    </section>
-    <section class="cards" aria-label="Records">
-      ${mods.map(m => `<article class="card"><h2>${esc(m.title)}</h2><p class="sub">${esc(m.summary)}</p>
-        ${ready(m) ? `<a class="btn btn-primary" href="#/${esc(m.route)}">Open ${esc(m.title)}</a>` : '<p><span class="chip">Coming soon</span></p>'}</article>`).join('')}
-    </section>
-    <section class="note${!store.persistent ? ' warn' : ''}" aria-label="Where your records are kept">
-      <p>${esc(status.text)}</p><p><a href="#/backup">Download a backup</a></p>
-    </section>`;
+    ${!store.persistent ? '<p class="note warn no-print">This browser may clear records when space is low. Download a backup to keep them safe. <a href="#/backup">Backup</a></p>' : ''}
+    ${empty
+      ? `${checklistHTML(gettingStarted({ hasLand, hasCropOrAnimal, hasActivity, hasBackup: !!lastBackup, grows: farm.crops, runsLivestock: farm.livestock }))}
+         ${quickHTML(quick)}`
+      : `${attention.length ? attentionHTML(attention) : ''}
+         ${glanceHTML(glance)}
+         ${quickHTML(quick)}
+         ${coming.length ? comingHTML(coming) : ''}
+         ${recent.length ? recentHTML(recent) : ''}`}`;
+
+  wireHero(ctx);
   app.querySelector('#opSwitch')?.addEventListener('change', async e => { await switchOperation(store, e.target.value); render(); });
-  app.querySelectorAll('[data-done]').forEach(b => b.addEventListener('click', async () => {
-    const r = await ops.get(REMINDER, b.dataset.done);
-    if (r) await ops.put(REMINDER, { ...r.data, done: true }, { id: r.id });
-    render();
+}
+
+/** Wire the header photo: fall back to the default on error, pick/replace a photo, remove it. */
+function wireHero(ctx) {
+  const ops = ctx.store;
+  const img = app.querySelector('#heroImg');
+  img?.addEventListener('error', () => { if (img.src && !img.src.endsWith(img.dataset.default)) img.src = img.dataset.default; }, { once: false });
+  const err = app.querySelector('#heroErr');
+  const fail = msg => { if (err) { err.textContent = msg; err.hidden = false; } };
+  app.querySelector('#heroFile')?.addEventListener('change', async e => {
+    const file = e.target.files?.[0]; e.target.value = '';
+    if (err) err.hidden = true;
+    if (!file) return;
+    try { await setHeader(ops, await resizeHeaderPhoto(file)); render(); }
+    catch (x) { fail(x.message); }
+  });
+  app.querySelector('#heroRemove')?.addEventListener('click', () => confirmClick(app.querySelector('#heroRemove'), 'Tap again to remove', async () => {
+    try { await clearHeader(ops); render(); } catch (x) { fail(x.message); }
   }));
 }
 

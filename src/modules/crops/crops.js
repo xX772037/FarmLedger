@@ -187,6 +187,23 @@ export async function activeReentry(ops, today) {
   return out.sort((x, y) => (x.until < y.until ? -1 : 1));
 }
 
+/** Growing fields that can't be harvested yet because a pre-harvest interval (PHI) hasn't passed,
+ *  earliest-harvest date first. Reads the stored phiUntil — the same date shown on the planting page. */
+export async function activePreharvest(ops, today) {
+  const plantings = new Map((await ops.list(PLANTING)).map(p => [p.id, p]));
+  const fields = new Map((await ops.list(LAND)).map(l => [l.id, l.data.name]));
+  const out = [];
+  for (const a of await ops.list(APPLICATION)) {
+    const p = plantings.get(a.data.plantingId);
+    if (!p || p.data.status !== 'growing' || !a.data.phiUntil || a.data.phiUntil <= today) continue;
+    const name = fields.get(p.data.fieldId) || p.data.crop;
+    const prev = out.find(x => x.planting.id === p.id);
+    if (!prev) out.push({ planting: p, name, until: a.data.phiUntil });
+    else if (a.data.phiUntil > prev.until) prev.until = a.data.phiUntil;
+  }
+  return out.sort((x, y) => (x.until < y.until ? -1 : 1));
+}
+
 /** Acres by crop and a count of growing fields, for the crops home screen. */
 export function summarize(plantings) {
   const growing = plantings.filter(p => p.data.status === 'growing');
