@@ -8,11 +8,18 @@
 
 import { save as saveShared, PRODUCT } from '../../core/entities.js';
 
-// builders: C crop chemical (rei hours, phi days), S seed, F fertilizer.
-// opts may carry rupNote (restricted-use pesticide warning, audit Fix 3) — a note to confirm on the label.
-const C = (name, maker, about, opts = {}) => ({ name, maker, about, kind: 'chemical', unit: 'gal', ...opts });
+// builders: C crop chemical, S seed, F fertilizer.
+// C(name, maker, ai, type, opts): ai = active ingredient(s); type = 'Herbicide' | 'Insecticide' | 'Fungicide'.
+//   opts may carry: about (short use note), unit, rei (re-entry hours), phi (pre-harvest days), rupNote.
+// ACCURACY: rei/phi are included only where a specific product label was confirmed; otherwise they are
+// left off and the user fills them from the jug in hand. EPA registration number and signal word are not
+// pre-filled at all — they always come from the label in front of the user. Picking a product never
+// invents a compliance number; a blank stays blank until the user enters it ("from your label").
+const C = (name, maker, ai, type, opts = {}) => ({ name, maker, ai, type, about: opts.about || '', kind: 'chemical', unit: 'gal', ...opts });
 const S = (name, about, { unit = 'unit' } = {}) => ({ name, about, unit, kind: 'seed' });
 const F = (name, about, { unit = 'ton' } = {}) => ({ name, about, unit, kind: 'fertilizer' });
+
+const RUP = 'Restricted-Use Pesticide (RUP) — confirm on the label; RUP needs a certified applicator.';
 
 /** The restricted-use (RUP) note for an item, if any — shown where the chemical is used. Confirm on the label. */
 export const rupNoteFor = item => (item && item.rupNote ? [item.rupNote] : []);
@@ -21,28 +28,57 @@ export const rupNoteForName = name => {
   return it ? rupNoteFor(it) : [];
 };
 
-// Brand names are real products; this is a convenience list, not advice.
+// Brand names are real products; this is a convenience pick-list, not advice. Where an REI/PHI is shown
+// it is a common label value to confirm; a blank means "enter it from your own label". The group a
+// chemical sits in is its type, used by the catalog screen's type filter.
 export const CHEMICAL_CATALOG = [
   { group: 'Herbicides', items: [
-    C('Roundup PowerMAX 3', 'Bayer', 'Glyphosate — burndown & in-crop broad-spectrum', { rei: 4, phi: 7 }),
-    C('Liberty 280 SL', 'BASF', 'Glufosinate — contact broadleaf & grass', { rei: 12 }),
-    C('Enlist One', 'Corteva', '2,4-D choline — Enlist broadleaf control', { rei: 48 }),
-    C('XtendiMax', 'Bayer', 'Dicamba — Xtend broadleaf control', { rei: 24 }),
-    C('Dual II Magnum', 'Syngenta', 'S-metolachlor — residual grass & small-seeded broadleaf', { rei: 24 }),
-    C('Warrant', 'Bayer', 'Acetochlor — residual grass & pigweed', { rei: 12 }),
-    C('Atrazine 4L', 'Generic', 'Atrazine — corn & sorghum broadleaf/grass', { rei: 12, rupNote: 'Commonly a Restricted-Use Pesticide (RUP) — confirm on the label; RUP needs a certified applicator.' }),
-    C('Callisto', 'Syngenta', 'Mesotrione — corn broadleaf', { unit: 'oz', rei: 12 }),
-  ] },
-  { group: 'Fungicides', items: [
-    C('Headline AMP', 'BASF', 'Pyraclostrobin + metconazole — corn & soybean', { unit: 'oz', rei: 12, phi: 20 }),
-    C('Veltyma', 'BASF', 'Mefentrifluconazole + pyraclostrobin — corn', { unit: 'oz', rei: 12, phi: 21 }),
-    C('Delaro Complete', 'Bayer', 'Three-mode fungicide — corn & soybean', { unit: 'oz', rei: 12, phi: 14 }),
-    C('Trivapro', 'Syngenta', 'Benzovindiflupyr + azoxystrobin + propiconazole', { unit: 'oz', rei: 12, phi: 14 }),
+    C('Roundup PowerMAX 3', 'Bayer', 'Glyphosate', 'Herbicide', { about: 'Burndown & in-crop broad-spectrum', rei: 4, phi: 7 }),
+    C('Buccaneer Plus', 'Generic', 'Glyphosate', 'Herbicide', { about: 'Burndown & in-crop broad-spectrum' }),
+    C('Liberty 280 SL', 'BASF', 'Glufosinate', 'Herbicide', { about: 'Contact broadleaf & grass', rei: 12 }),
+    C('Enlist One', 'Corteva', '2,4-D choline', 'Herbicide', { about: 'Enlist broadleaf control', rei: 48 }),
+    C('Enlist Duo', 'Corteva', '2,4-D choline + glyphosate', 'Herbicide', { about: 'Enlist broadleaf & grass', rei: 48 }),
+    C('2,4-D LV4', 'Generic', '2,4-D ester', 'Herbicide', { about: 'Broadleaf burndown & pasture' }),
+    C('XtendiMax', 'Bayer', 'Dicamba', 'Herbicide', { about: 'Xtend broadleaf control', rei: 24 }),
+    C('Clarity', 'BASF', 'Dicamba', 'Herbicide', { about: 'Broadleaf burndown & corn' }),
+    C('Dual II Magnum', 'Syngenta', 'S-metolachlor', 'Herbicide', { about: 'Residual grass & small-seeded broadleaf', rei: 24 }),
+    C('Warrant', 'Bayer', 'Acetochlor', 'Herbicide', { about: 'Residual grass & pigweed', rei: 12 }),
+    C('Harness', 'Bayer', 'Acetochlor', 'Herbicide', { about: 'Residual grass & broadleaf' }),
+    C('Prowl H2O', 'BASF', 'Pendimethalin', 'Herbicide', { about: 'Residual grass & broadleaf' }),
+    C('Outlook', 'BASF', 'Dimethenamid-P', 'Herbicide', { about: 'Residual small-seeded weeds', unit: 'oz' }),
+    C('Atrazine 4L', 'Generic', 'Atrazine', 'Herbicide', { about: 'Corn & sorghum broadleaf/grass', rei: 12, rupNote: RUP }),
+    C('Callisto', 'Syngenta', 'Mesotrione', 'Herbicide', { about: 'Corn broadleaf', unit: 'oz', rei: 12 }),
+    C('Status', 'BASF', 'Dicamba + diflufenzopyr', 'Herbicide', { about: 'Corn broadleaf', unit: 'oz' }),
+    C('Sharpen', 'BASF', 'Saflufenacil', 'Herbicide', { about: 'Burndown broadleaf', unit: 'oz' }),
+    C('Flexstar', 'Syngenta', 'Fomesafen', 'Herbicide', { about: 'Soybean broadleaf', unit: 'oz' }),
+    C('Cobra', 'Valent', 'Lactofen', 'Herbicide', { about: 'Soybean broadleaf', unit: 'oz' }),
+    C('Pursuit', 'BASF', 'Imazethapyr', 'Herbicide', { about: 'Legume broadleaf & grass', unit: 'oz' }),
+    C('Raptor', 'BASF', 'Imazamox', 'Herbicide', { about: 'Legume broadleaf & grass', unit: 'oz' }),
+    C('Select Max', 'Valent', 'Clethodim', 'Herbicide', { about: 'Grass control in broadleaf crops', unit: 'oz' }),
+    C('Facet L', 'BASF', 'Quinclorac', 'Herbicide', { about: 'Grass & broadleaf in corn/sorghum' }),
+    C('Tordon 22K', 'Corteva', 'Picloram', 'Herbicide', { about: 'Pasture & rangeland brush/broadleaf', rupNote: RUP }),
+    C('Remedy Ultra', 'Corteva', 'Triclopyr', 'Herbicide', { about: 'Pasture & rangeland brush' }),
+    C('GrazonNext HL', 'Corteva', 'Aminopyralid + 2,4-D', 'Herbicide', { about: 'Pasture broadleaf weeds' }),
   ] },
   { group: 'Insecticides', items: [
-    C('Warrior II with Zeon', 'Syngenta', 'Lambda-cyhalothrin — many field pests', { unit: 'oz', rei: 24 }),
-    C('Besiege', 'Syngenta', 'Lambda-cyhalothrin + chlorantraniliprole', { unit: 'oz', rei: 24 }),
-    C('Sevin XLR Plus', 'Generic', 'Carbaryl — broad-spectrum', { rei: 12 }),
+    C('Warrior II with Zeon', 'Syngenta', 'Lambda-cyhalothrin', 'Insecticide', { about: 'Many field pests', unit: 'oz', rei: 24 }),
+    C('Besiege', 'Syngenta', 'Lambda-cyhalothrin + chlorantraniliprole', 'Insecticide', { about: 'Caterpillars & chewing pests', unit: 'oz', rei: 24 }),
+    C('Brigade 2EC', 'FMC', 'Bifenthrin', 'Insecticide', { about: 'Broad-spectrum field pests', unit: 'oz' }),
+    C('Mustang Maxx', 'FMC', 'Zeta-cypermethrin', 'Insecticide', { about: 'Broad-spectrum field pests', unit: 'oz' }),
+    C('Prevathon', 'FMC', 'Chlorantraniliprole', 'Insecticide', { about: 'Caterpillar pests' }),
+    C('Transform WG', 'Corteva', 'Sulfoxaflor', 'Insecticide', { about: 'Aphids & sap-feeding pests', unit: 'oz' }),
+    C('Lannate LV', 'Corteva', 'Methomyl', 'Insecticide', { about: 'Broad-spectrum, fast knockdown', rupNote: RUP }),
+    C('Sevin XLR Plus', 'Generic', 'Carbaryl', 'Insecticide', { about: 'Broad-spectrum', rei: 12 }),
+  ] },
+  { group: 'Fungicides', items: [
+    C('Headline AMP', 'BASF', 'Pyraclostrobin + metconazole', 'Fungicide', { about: 'Corn & soybean', unit: 'oz', rei: 12, phi: 20 }),
+    C('Veltyma', 'BASF', 'Mefentrifluconazole + pyraclostrobin', 'Fungicide', { about: 'Corn', unit: 'oz', rei: 12, phi: 21 }),
+    C('Delaro Complete', 'Bayer', 'Prothioconazole + trifloxystrobin + fluopyram', 'Fungicide', { about: 'Corn & soybean', unit: 'oz', rei: 12, phi: 14 }),
+    C('Trivapro', 'Syngenta', 'Benzovindiflupyr + azoxystrobin + propiconazole', 'Fungicide', { about: 'Corn, soybean & wheat', unit: 'oz', rei: 12, phi: 14 }),
+    C('Quilt Xcel', 'Syngenta', 'Azoxystrobin + propiconazole', 'Fungicide', { about: 'Corn & wheat', unit: 'oz' }),
+    C('Priaxor', 'BASF', 'Fluxapyroxad + pyraclostrobin', 'Fungicide', { about: 'Corn & soybean', unit: 'oz' }),
+    C('Tilt', 'Syngenta', 'Propiconazole', 'Fungicide', { about: 'Wheat & corn', unit: 'oz' }),
+    C('Folicur 3.6F', 'Generic', 'Tebuconazole', 'Fungicide', { about: 'Wheat & soybean', unit: 'oz' }),
   ] },
 ];
 
@@ -78,10 +114,13 @@ export const FERTILIZER_CATALOG = [
 
 /** All sections, in the order the catalog screen shows them. */
 export const CATALOG_SECTIONS = [
-  { title: 'Crop chemicals', note: 'Re-entry (REI) is per product; the pre-harvest interval (PHI) varies by crop — set it from your label.', catalog: CHEMICAL_CATALOG },
+  { title: 'Crop chemicals', note: 'Re-entry (REI) is per product; the pre-harvest interval (PHI) varies by crop — set it from your label. EPA No. and signal word come from your own jug.', catalog: CHEMICAL_CATALOG, searchable: true },
   { title: 'Seed', note: '', catalog: SEED_CATALOG },
   { title: 'Fertilizer', note: '', catalog: FERTILIZER_CATALOG },
 ];
+
+/** The type-filter choices for the chemical catalog (singular types match each item's `type`). */
+export const CHEMICAL_TYPES = ['Herbicide', 'Insecticide', 'Fungicide'];
 
 /** A flat list of every catalog item (with its group), across all sections. */
 export const catalogItems = () => CATALOG_SECTIONS.flatMap(s => s.catalog.flatMap(g => g.items.map(it => ({ ...it, group: g.group }))));
@@ -108,7 +147,7 @@ export async function addSupplyFromCatalog(ops, item) {
   if (existing) return { added: false, product: existing };
   const chemical = item.kind === 'chemical';
   const note = chemical
-    ? [item.maker, item.about, 'Confirm rates, re-entry and pre-harvest on the label.'].filter(Boolean).join(' · ')
+    ? [item.maker, item.ai, item.about, 'Confirm rates, re-entry, pre-harvest, EPA No. and signal word on the label.'].filter(Boolean).join(' · ')
     : [item.maker, item.about].filter(Boolean).join(' · ');
   const product = await saveShared(ops, PRODUCT, {
     name: item.name,

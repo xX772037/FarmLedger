@@ -93,8 +93,72 @@ test('an application from Supplies sets a re-entry reminder shown on Today', asy
   await expect(page.getByText(/harvest after/)).toBeVisible();
 
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
-  await expect(page.getByText(/field.* in re-entry/)).toBeVisible();
+  await expect(page.getByText(/in re-entry.*stay out/)).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('the input catalog searches by name and active ingredient, and filters by type', async ({ page }) => {
+  const errors = errorsOf(page);
+  await setUp(page);
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Crops' }).click();
+  await page.getByRole('link', { name: 'Input catalog' }).click();
+  await expect(h1(page)).toHaveText('Input catalog');
+
+  const li = name => page.locator('li', { hasText: name });
+  const search = page.getByLabel('Search chemicals');
+
+  // search by active ingredient: "glyph" finds the glyphosate products, not glufosinate
+  await search.fill('glyph');
+  await expect(li('Roundup PowerMAX 3')).toBeVisible();
+  await expect(li('Buccaneer Plus')).toBeVisible();
+  await expect(li('Liberty 280 SL')).toBeHidden();
+
+  // search by active ingredient name that isn't in the product name
+  await search.fill('bifenthrin');
+  await expect(li('Brigade 2EC')).toBeVisible();
+  await expect(li('Roundup PowerMAX 3')).toBeHidden();
+
+  // type filter: Insecticides only
+  await search.fill('');
+  await page.getByRole('button', { name: 'Insecticides' }).click();
+  await expect(li('Warrior II with Zeon')).toBeVisible();
+  await expect(li('Roundup PowerMAX 3')).toBeHidden();
+
+  // back to All, then add a product whose label values are blank — it still adds, with no invented REI
+  await page.getByRole('button', { name: 'All' }).click();
+  await li('Select Max').getByRole('button', { name: 'Add' }).click();
+  await expect(li('Select Max').getByText('In your supplies ✓')).toBeVisible();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'More' }).click();
+  await page.getByRole('navigation', { name: 'More' }).getByRole('link', { name: /^Supplies/ }).click();
+  await page.getByRole('link', { name: /Select Max/ }).click();
+  await expect(page.getByLabel('Re-entry interval, hours (optional)')).toHaveValue('');
+  expect(errors).toEqual([]);
+});
+
+test('the application product list shows only crop inputs, not animal medicines', async ({ page }) => {
+  await setUp(page);
+  await addField(page);
+  await openMore(page, 'Supplies');
+  await page.getByRole('link', { name: 'Add a supply' }).click();
+  await page.getByLabel('Name').fill('Roundup PowerMAX');
+  await page.getByLabel('Kind').selectOption('chemical');
+  await page.getByLabel('Counted in').selectOption('gal');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('link', { name: 'Add a supply' }).click();
+  await page.getByLabel('Name').fill('Vision 7');
+  await page.getByLabel('Kind').selectOption('vaccine'); // an animal medicine
+  await page.getByLabel('Counted in').selectOption('dose');
+  await page.getByRole('button', { name: 'Save' }).click();
+
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Crops' }).click();
+  await page.getByRole('link', { name: 'Add a planting' }).click();
+  await page.getByLabel('Field').selectOption({ label: 'North 80' });
+  await page.getByLabel('Crop', { exact: true }).fill('Corn');
+  await page.getByRole('button', { name: 'Add planting' }).click();
+
+  const sel = page.locator('#appForm').getByLabel('Product from Supplies');
+  await expect(sel.locator('option', { hasText: 'Roundup PowerMAX' })).toHaveCount(1);
+  await expect(sel.locator('option', { hasText: 'Vision 7' })).toHaveCount(0);
 });
 
 test('harvest marks the planting done, and a sale lands in the shared ledger', async ({ page }) => {

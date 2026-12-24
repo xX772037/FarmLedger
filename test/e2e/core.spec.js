@@ -40,13 +40,11 @@ test('setup catches what is missing, then opens the farm, which is still there a
   await expect(page.getByText('Pat Example · Hutchinson County, SD')).toBeVisible();
   const nav = page.getByRole('navigation', { name: 'Main' });
   await expect(nav.getByRole('link')).toHaveText(['Home', 'Herd', 'Crops', 'More']);
-  await expect(page.getByRole('heading', { name: 'Herd' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Crops' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Open Herd' })).toBeVisible();  // both modules are built now
-  await expect(page.getByRole('link', { name: 'Open Crops' })).toBeVisible();
+  // a brand-new operation opens on the getting-started checklist (dashboard home)
+  await expect(page.getByRole('heading', { name: 'Getting started' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Add your land (a field or pasture)' })).toBeVisible();
   await expect(page.getByText('Coming soon')).toHaveCount(0);                 // no stub modules left
-  await expect(page.getByText(/Nothing due in the next week/)).toBeVisible();
-  await expect(page.getByText('Your records are saved on this device.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Add a reminder' })).toBeVisible(); // quick-add always available
 
   await page.reload();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Prairie View Farm');
@@ -154,8 +152,15 @@ test('text a person types is shown as text, never run as code', async ({ page })
   await setUp(page, { name: '<img src=x onerror="window.hacked=1">Farm', owner: '<b>Bold</b>' });
   await expect(page.getByText('<b>Bold</b>', { exact: false })).toBeVisible();
   expect(await page.evaluate(() => window.hacked)).toBeUndefined();
-  expect(await page.locator('main img').count()).toBe(0);
+  // the home dashboard has one legitimate image (the header photo); the injected tag must not become one
+  expect(await page.locator('main img[src="x"]').count()).toBe(0);
   expect(errors).toEqual([]);
+});
+
+test('the county is not doubled when the word "County" is already typed', async ({ page }) => {
+  await setUp(page, { county: 'Bennett County' });
+  await expect(page.getByText('Pat Example · Bennett County, SD')).toBeVisible();
+  await expect(page.getByText(/County County/)).toHaveCount(0);
 });
 
 test('every screen fits a phone: no sideways scrolling, and buttons and fields are at least 44 px tall', async ({ page }) => {

@@ -15,10 +15,18 @@ import { modulesFor, moduleByRoute, ready } from './core/modules.js';
 import { accountStatus } from './core/account.js';
 import { can, currentRole } from './core/permissions.js';
 import { ENTITIES, LAND, CONTACT, PRODUCT, STOCK, MONEY, REMINDER, save } from './core/entities.js';
-import { todayList } from './core/reminders.js';
 import { onHand, lotsOf } from './core/inventory.js';
 import { yearSummary, formatCents, INCOME } from './core/money.js';
 import { isoDay, showDate } from './core/dates.js';
+import { getHeader, headerSrc, setHeader, clearHeader, resizeHeaderPhoto, DEFAULT_HEADER } from './core/header.js';
+import { needsAttention, landTotals, lowOrEmptySupplies, comingUp, recentActivity, isEmptyFarm, gettingStarted } from './core/dashboard.js';
+import { WIZARD_META, STEP_TITLES, wizardSteps, stepPosition, nextStep, prevStep, isWizardStep, firstIncompleteStep, wizardSummary } from './core/wizard.js';
+import { plantingFields, savePlanting, saveApplication, PLANTING } from './modules/crops/crops.js';
+import { animalFields, saveAnimal, saveTreatment, ANIMAL } from './modules/herd/herd.js';
+import { DEMO_NAME, isDemo, findDemoOp } from './core/demo.js';
+import { TOUR_SEEN, tourFor } from './core/tour.js';
+import { FARM } from './core/farm.js';
+import { addDays } from './core/dates.js';
 import * as ui from './core/ui.js';
 import './modules/herd/index.js';
 import './modules/crops/index.js';
@@ -52,6 +60,18 @@ document.addEventListener('submit', e => {
   setTimeout(release, 2000);
 }, true);
 
+// Clear a field's validation message and red highlight the moment the person starts fixing it; the
+// field is re-checked on the next submit. Delegated once, for every form on every screen.
+const clearFieldError = e => {
+  const el = e.target;
+  if (!el || !el.name || el.getAttribute('aria-invalid') !== 'true') return;
+  el.removeAttribute('aria-invalid');
+  const out = el.closest('form')?.querySelector(`[data-error="${CSS.escape(el.name)}"]`);
+  if (out) { out.textContent = ''; out.hidden = true; }
+};
+app.addEventListener('input', clearFieldError);
+app.addEventListener('change', clearFieldError);
+
 // ---------------------------------------------------------------- routing
 
 const navigate = path => { if (location.hash !== `#${path}`) location.hash = path; else render(); };
@@ -77,7 +97,16 @@ async function _render() {
   const path = currentPath();
   const [, first, second] = path.split('/');
   if (!farm && first !== 'setup') return navigate('/setup');
-  if (farm && path === '/setup') return navigate('/');
+  // Setup start screen only makes sense before a farm exists; once there is one, resume an in-progress
+  // wizard (so closing the app mid-setup comes back to it) or go home. /setup/wizard and /setup/new stay.
+  if (farm && first === 'setup' && second !== 'wizard' && second !== 'new' && second !== 'demo') {
+    const w = await store.getMeta(WIZARD_META);
+    return navigate(w && w.opId === farmRec.id && w.status === 'active' ? '/setup/wizard' : '/');
+  }
+  if (farm && path === '/') {
+    const w = await store.getMeta(WIZARD_META);
+    if (w && w.opId === farmRec.id && w.status === 'active') return navigate('/setup/wizard');
+  }
   const ops = farm ? scope(store, farmRec.id) : null;
   const role = currentRole();
   const ctx = { store: ops, farm, opId: farmRec?.id, role, can: action => can(role, action), navigate, ui, snapshot: label => saveSnapshot(store, label) };
@@ -85,7 +114,11 @@ async function _render() {
   // Error boundary: one bad record (e.g. a damaged backup) shows a message for that screen,
   // never leaves the app stuck on "Loading…" or crashes the whole app.
   try {
-    if (first === 'setup') await setupView(second === 'new' && !!farm);
+    if (first === 'setup') {
+      if (second === 'wizard') await wizardView();
+      else if (second === 'demo') await demoView();
+      else await setupView(second === 'new' && !!farm);
+    }
     else if (path === '/') await homeView(ctx);
     else if (first === 'more') moreView(ctx);
     else if (first === 'about') await aboutView(ctx);
@@ -195,64 +228,478 @@ function wireRestore() {
   }));
 }
 
+/** Download a backup of everything on this device, and keep the on-device safety copy up to date. */
+async function downloadBackup(farmName) {
+  const backup = await makeBackup(store);
+  const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 1)], { type: 'application/json' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: backupFileName(farmName) });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  await store.setVault('lastBackupAt', new Date().toISOString());
+  await saveSnapshot(store, 'Manual backup'); // keep the recent backups on-device too
+}
+
 // ---------------------------------------------------------------- screens
 
 async function setupView(another) {
-  app.innerHTML = another
-    ? `<h1>Add another operation</h1>
+  if (another) {
+    // Adding a separate operation from the Farm screen keeps the one-form flow; the new, empty
+    // operation then offers the guided steps from its own getting-started checklist.
+    app.innerHTML = `<h1>Add another operation</h1>
        <p class="lead">A separate farm or ranch, like a family partnership, with its own records. You can switch between them.</p>
        <section class="card">${farmForm(emptyFarm(), 'Start this operation')}</section>
-       <p><a href="#/farm">Cancel</a></p>`
-    : `<h1>Set up your farm</h1>
-       <p class="lead">A few details to start. You can change any of them later on the Farm screen.</p>
-       <section class="card">${farmForm(emptyFarm(), 'Save and start')}</section>
-       ${restoreSection('Moving to a new phone or computer? Restore your backup file here instead of setting up again.')}`;
-  if (!another) wireRestore();
+       <p><a href="#/farm">Cancel</a></p>`;
+    const form = app.querySelector('#farmForm');
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      try { await createOperation(store, readFarmForm(form)); navigate('/'); }
+      catch (err) { farmFieldErrors(form, err); }
+    });
+    return;
+  }
+  // First run. Two ways in: a guided walk-through, or the quick one-form setup. Plus a demo to poke at
+  // and a backup to restore. The quick form stays front-and-centre for people who just want to start.
+  app.innerHTML = `<h1>Set up your farm</h1>
+    <p class="lead">Keep your herd, crops and money on your own phone — no signing up, works with no signal.</p>
+    <section class="card setup-choices no-print">
+      <a class="btn btn-primary btn-big" href="#/setup/wizard">Walk me through it</a>
+      <a class="btn btn-big" href="#/setup/demo">Explore the demo first</a>
+    </section>
+    <p class="sub">…or just fill in the basics and start:</p>
+    <section class="card">${farmForm(emptyFarm(), 'Save and start')}</section>
+    ${restoreSection('Moving to a new phone or computer? Restore your backup file here instead of setting up again.')}`;
+  wireRestore();
   const form = app.querySelector('#farmForm');
   form.addEventListener('submit', async e => {
     e.preventDefault();
-    try { await (another ? createOperation(store, readFarmForm(form)) : saveFarm(store, readFarmForm(form))); navigate('/'); }
+    try { await saveFarm(store, readFarmForm(form)); navigate('/'); }
     catch (err) { farmFieldErrors(form, err); }
   });
 }
+
+// ---------------------------------------------------------------- guided setup wizard
+// A friendly first-time path. Each step reuses the normal add form and the normal validation (so there
+// is no second set of forms to drift), saves straight to real records, and keeps the current step in
+// meta so closing the app mid-setup resumes here. Nothing hard-blocks past the farm name: every step
+// after the first can be skipped and finished later from the home checklist.
+
+const wizardConfig = ops => ({
+  land: { type: LAND, fields: ENTITIES.land.fields, save: d => save(ops, LAND, d), initial: {},
+    lead: 'Add your fields and pastures. Your crop and herd records both point back to these.',
+    rowLabel: r => ENTITIES.land.label(r.data), rowDetail: r => ENTITIES.land.detail(r.data),
+    addLabel: 'Add this field', emptyAdd: 'No land added yet.' },
+  crops: { type: PLANTING, fields: plantingFields, save: d => savePlanting(ops, d), needs: 'land',
+    initial: { status: 'growing', year: String(new Date().getFullYear()) },
+    lead: 'Add what you have planted this year. Pick the field it is on.',
+    rowLabel: r => r.data.crop, rowDetail: r => [r.data.variety, r.data.acres && `${r.data.acres} ac`].filter(Boolean).join(' · '),
+    addLabel: 'Add this crop', emptyAdd: 'No crops added yet.' },
+  herd: { type: ANIMAL, fields: animalFields, save: d => saveAnimal(ops, d), initial: { status: 'current' },
+    lead: 'Add your animals one at a time. You can add weights and treatments later.',
+    rowLabel: r => [r.data.tag, r.data.name].filter(Boolean).join(' · '), rowDetail: r => r.data.breed || '',
+    addLabel: 'Add this animal', emptyAdd: 'No animals added yet.' },
+  supplies: { type: PRODUCT, fields: ENTITIES.product.fields, save: d => save(ops, PRODUCT, d), initial: {},
+    lead: 'Add vaccines, medicine, chemicals, seed or fertilizer you keep on hand. You can also pick from the catalog.',
+    rowLabel: r => r.data.name, rowDetail: r => ENTITIES.product.detail(r.data),
+    addLabel: 'Add this supply', emptyAdd: 'No supplies added yet.', catalog: true },
+});
+
+/** Counts used to resume at the first empty step. */
+async function wizardCounts(ops) {
+  const [land, plantings, animals, products] = await Promise.all([
+    ops.list(LAND), ops.list(PLANTING), ops.list(ANIMAL), ops.list(PRODUCT),
+  ]);
+  return { land: land.length, plantings: plantings.length, animals: animals.length, products: products.length };
+}
+
+function wizardShell(farm, step, body) {
+  const { number, total } = stepPosition(farm, step);
+  const pct = Math.round((number / total) * 100);
+  return `<div class="wizard">
+    <div class="wiz-progress no-print"><p class="wiz-step">Step ${number} of ${total}</p>
+      <div class="wiz-bar" role="progressbar" aria-valuenow="${number}" aria-valuemin="1" aria-valuemax="${total}"><span style="width:${pct}%"></span></div></div>
+    <h1>${esc(STEP_TITLES[step])}</h1>
+    ${body}</div>`;
+}
+
+async function wizardView() {
+  const farmRec = await getFarm(store);
+  if (!farmRec) return wizardFarmStep(null); // first run: the farm step creates the operation
+  const opId = farmRec.id, farm = farmRec.data, ops = scope(store, opId);
+  const w = await store.getMeta(WIZARD_META);
+  let step = w && w.opId === opId && isWizardStep(farm, w.step) ? w.step : null;
+  if (!step) step = firstIncompleteStep(farm, await wizardCounts(ops)); // resume at the first empty step
+  // Being on the wizard means it is active again — so a plain "/" bounces back here until paused/finished.
+  await store.setMeta(WIZARD_META, { opId, step, status: 'active' });
+  if (step === 'finish') return wizardFinishStep(ops, farm, opId);
+  return wizardEntityStep(ops, farm, opId, step);
+}
+
+const setWizardStep = async (opId, step) => { await store.setMeta(WIZARD_META, { opId, step, status: 'active' }); render(); };
+const pauseWizard = async (opId, step) => { await store.setMeta(WIZARD_META, { opId, step, status: 'paused' }); navigate('/'); };
+const finishWizard = async () => { await store.setMeta(WIZARD_META, null); await store.setVault('tourPending', true); navigate('/'); };
+
+function wizardFarmStep(farmRec) {
+  const farm = farmRec ? farmRec.data : emptyFarm();
+  app.innerHTML = wizardShell(farm, 'farm', `
+    <p class="lead">Tell us about your place. You can change any of this later on the Farm screen.</p>
+    <section class="card">${farmForm(farm, 'Continue')}</section>
+    <p class="no-print"><a href="#/setup">← Back</a></p>`);
+  const form = app.querySelector('#farmForm');
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      const rec = await saveFarm(store, readFarmForm(form)); // creates the first operation
+      await setWizardStep(rec.id, 'land');
+    } catch (err) { farmFieldErrors(form, err); }
+  });
+}
+
+async function wizardEntityStep(ops, farm, opId, step) {
+  const cfg = wizardConfig(ops)[step];
+  const land = await ops.list(LAND);
+  const refs = { [LAND]: land.map(r => ({ id: r.id, label: r.data.name })) };
+  const existing = await ops.list(cfg.type);
+  const back = prevStep(farm, step), fwd = nextStep(farm, step);
+  const added = existing.length
+    ? `<ul class="rows plain wiz-added">${existing.map(r => `<li><span><b>${esc(cfg.rowLabel(r))}</b>${cfg.rowDetail(r) ? ` <span class="sub">${esc(cfg.rowDetail(r))}</span>` : ''}</span><span class="chip">Added ✓</span></li>`).join('')}</ul>`
+    : `<p class="sub">${esc(cfg.emptyAdd)}</p>`;
+  const needLand = cfg.needs === 'land' && land.length === 0;
+  app.innerHTML = wizardShell(farm, step, `
+    <p class="lead">${esc(cfg.lead)}</p>
+    ${needLand ? '<div class="note warn">Add a field or pasture first — tap Back a step. You can also skip this for now.</div>' : ''}
+    <section class="card"><h2>Added so far</h2>${added}</section>
+    ${cfg.catalog ? `<p class="no-print"><a href="#/crops/catalog">Or pick from the input catalog →</a></p>` : ''}
+    <section class="card"><h2>Add ${esc(STEP_TITLES[step].replace(/^Your /, '').toLowerCase())}</h2>
+      <form id="wizForm" novalidate>${ui.fieldsHTML(cfg.fields, cfg.initial || {}, { refs })}
+        <div class="row"><button type="submit" class="btn btn-primary btn-big">${esc(cfg.addLabel)}</button><span class="saved" id="wizSaved" role="status"></span></div>
+      </form></section>
+    <div class="wiz-nav no-print">
+      ${back ? `<button type="button" class="btn" id="wizBack">← Back</button>` : '<span></span>'}
+      <button type="button" class="btn" id="wizSkip">Skip for now</button>
+      <button type="button" class="btn btn-primary" id="wizNext">Continue →</button>
+    </div>
+    <p class="no-print wiz-exit"><a href="#" id="wizExit">Finish setting up later — go to my dashboard</a></p>`);
+  const form = app.querySelector('#wizForm');
+  ui.liveFields(form, cfg.fields);
+  app.querySelector('#wizExit').addEventListener('click', e => { e.preventDefault(); pauseWizard(opId, step); });
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      await cfg.save(ui.readFields(form, cfg.fields));
+      render(); // redraw the step: the new record joins the list and the form clears
+    } catch (err) { showErrors(form, err.fields || { [cfg.fields[0].key]: err.message }); }
+  });
+  app.querySelector('#wizBack')?.addEventListener('click', () => setWizardStep(opId, back));
+  app.querySelector('#wizSkip').addEventListener('click', () => setWizardStep(opId, fwd));
+  app.querySelector('#wizNext').addEventListener('click', () => setWizardStep(opId, fwd));
+}
+
+async function wizardFinishStep(ops, farm, opId) {
+  const [land, plantings, animals, products] = await Promise.all([
+    ops.list(LAND), ops.list(PLANTING), ops.list(ANIMAL), ops.list(PRODUCT),
+  ]);
+  const acres = land.reduce((t, r) => t + (Number(r.data.acres) || 0), 0);
+  const summary = wizardSummary({
+    acres, fields: land.length, plantings: plantings.length,
+    head: animals.filter(a => a.data.status === 'current').length, supplies: products.length,
+  });
+  const back = prevStep(farm, 'finish');
+  app.innerHTML = wizardShell(farm, 'finish', `
+    <p class="lead wiz-summary"><b>${esc(farm.name)}:</b> ${esc(summary)}</p>
+    <section class="card"><h2>One last thing — back up</h2>
+      <p>Your records live on this device. Download a backup file and keep it somewhere safe (your email or a USB stick), so you never lose them if the phone does.</p>
+      <div class="row"><button type="button" class="btn btn-primary btn-big" id="wizBackup">Download a backup</button><span class="saved" id="wizBackupDone" role="status"></span></div>
+    </section>
+    <div class="wiz-nav no-print">
+      ${back ? `<button type="button" class="btn" id="wizBack">← Back</button>` : '<span></span>'}
+      <button type="button" class="btn btn-primary btn-big" id="wizDone">Go to my dashboard</button>
+    </div>`);
+  app.querySelector('#wizBack')?.addEventListener('click', () => setWizardStep(opId, back));
+  app.querySelector('#wizDone').addEventListener('click', finishWizard);
+  app.querySelector('#wizBackup').addEventListener('click', async () => {
+    await downloadBackup(farm.name);
+    const done = app.querySelector('#wizBackupDone'); if (done) done.textContent = 'Saved ✓';
+  });
+}
+
+// ---------------------------------------------------------------- "Show me around" tour
+// A short coachmark overlay that points, one tip at a time, at the nav items a new user needs. It is
+// modal (the dim backdrop takes taps) and driven by Next / Back / Done; Escape or a backdrop tap ends
+// it. It never auto-shows more than once (a vault flag), but is always available on demand from the
+// home dashboard and the More screen.
+
+let tourOpen = false;
+
+function startTour(farm) {
+  if (tourOpen) return;
+  const steps = tourFor(farm);
+  if (!steps.length) return;
+  tourOpen = true;
+  store.setVault(TOUR_SEEN, true); // shown once — don't auto-show again
+  let i = 0;
+  const overlay = document.createElement('div');
+  overlay.className = 'tour'; overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-modal', 'true'); overlay.setAttribute('aria-label', 'Show me around');
+  overlay.innerHTML = `<div class="tour-dim" data-tour="skip"></div><div class="tour-ring" hidden></div>
+    <div class="tour-card">
+      <p class="tour-count"></p>
+      <h2 class="tour-title" tabindex="-1"></h2>
+      <p class="tour-text"></p>
+      <div class="tour-nav">
+        <button type="button" class="btn" data-tour="skip">Skip</button>
+        <span class="tour-spacer"></span>
+        <button type="button" class="btn" data-tour="back">Back</button>
+        <button type="button" class="btn btn-primary" data-tour="next">Next</button>
+      </div>
+    </div>`;
+  document.body.append(overlay);
+  const ring = overlay.querySelector('.tour-ring');
+  const draw = () => {
+    const s = steps[i];
+    overlay.querySelector('.tour-count').textContent = `${i + 1} of ${steps.length}`;
+    overlay.querySelector('.tour-title').textContent = s.title;
+    overlay.querySelector('.tour-text').textContent = s.text;
+    overlay.querySelector('[data-tour="back"]').hidden = i === 0;
+    overlay.querySelector('[data-tour="next"]').textContent = i === steps.length - 1 ? 'Done' : 'Next';
+    const target = s.nav ? nav.querySelector(`a[href="${s.nav}"]`) : null;
+    if (target && !nav.hidden) {
+      const r = target.getBoundingClientRect();
+      ring.hidden = false;
+      ring.style.left = `${r.left - 6}px`; ring.style.top = `${r.top - 6}px`;
+      ring.style.width = `${r.width + 12}px`; ring.style.height = `${r.height + 12}px`;
+    } else { ring.hidden = true; }
+    overlay.querySelector('.tour-title').focus({ preventScroll: true });
+  };
+  const close = () => { tourOpen = false; overlay.remove(); window.removeEventListener('keydown', onKey); };
+  const onKey = e => { if (e.key === 'Escape') close(); };
+  window.addEventListener('keydown', onKey);
+  overlay.addEventListener('click', e => {
+    const act = e.target.closest('[data-tour]')?.dataset.tour;
+    if (act === 'skip') close();
+    else if (act === 'back') { if (i > 0) { i--; draw(); } }
+    else if (act === 'next') { if (i < steps.length - 1) { i++; draw(); } else close(); }
+  });
+  draw();
+}
+
+// ---------------------------------------------------------------- demo operation
+// A ready-made farm to look around before setting up a real one. It is a separate operation (its own
+// opId), built once and reused, so nothing in it can mix into a real operation. The dashboard and header
+// show a clear "Demo" banner (see homeView), and the Farm screen offers to remove it.
+
+async function demoView() {
+  let demo = await findDemoOp(store);
+  if (!demo) demo = await buildDemo();
+  await switchOperation(store, demo.id);
+  await store.setMeta(WIZARD_META, null); // never resume a half-finished real setup into the demo
+  navigate('/');
+}
+
+/** Seed the demo operation with real-looking records, using the same save paths as real data. */
+async function buildDemo() {
+  const rec = await createOperation(store, { name: DEMO_NAME, ownerName: 'Demo User', state: 'SD', county: 'Brookings', crops: true, livestock: true, acres: 480 });
+  await store.put(FARM, { ...rec.data, demo: true }, { id: rec.id }); // flag it (the flag isn't part of the form schema)
+  const ops = scope(store, rec.id);
+  const today = isoDay();
+
+  const north = await save(ops, LAND, { name: 'North 80', kind: 'field', acres: 80, owner: 'owned' });
+  const home = await save(ops, LAND, { name: 'Home quarter', kind: 'field', acres: 160, owner: 'owned' });
+  const creek = await save(ops, LAND, { name: 'Creek pasture', kind: 'pasture', acres: 240, owner: 'rented' });
+
+  const roundup = await save(ops, PRODUCT, { name: 'Roundup PowerMAX 3', kind: 'chemical', unit: 'gal', reiHours: 4, phiDays: 7, notes: 'Bayer · Glyphosate · Confirm rates on the label.' });
+  const vision = await save(ops, PRODUCT, { name: 'Vision 7 (demo)', kind: 'vaccine', unit: 'dose', meatWithdrawalDays: 21, notes: 'Blackleg 7-way. Confirm withdrawal on the label.' });
+  await save(ops, PRODUCT, { name: 'Corn seed', kind: 'seed', unit: 'unit' });
+
+  const corn = await savePlanting(ops, { fieldId: north.id, crop: 'Corn', variety: 'DKC62-08', acres: 80, planted: addDays(today, -40) });
+  await savePlanting(ops, { fieldId: home.id, crop: 'Soybeans', variety: 'Asgrow AG13', acres: 160, planted: addDays(today, -35) });
+  await saveApplication(ops, corn, { date: today, productId: roundup.id, pest: 'Waterhemp', applicatorName: 'Demo User', acres: 80 }); // sets re-entry + pre-harvest
+
+  const a202 = await saveAnimal(ops, { tag: '202', name: 'Big Red', sex: 'cow', breed: 'Angus', groupId: creek.id });
+  await saveAnimal(ops, { tag: '118', sex: 'heifer', breed: 'Red Angus', groupId: creek.id });
+  await saveAnimal(ops, { tag: '7', sex: 'bull', breed: 'Angus', groupId: creek.id });
+  await saveTreatment(ops, a202, { date: today, productId: vision.id, reason: 'Blackleg booster', route: 'SQ' }); // sets meat withdrawal
+
+  await save(ops, MONEY, { date: addDays(today, -20), direction: 'income', category: 'Cattle sales', cents: 182500 });
+  await save(ops, MONEY, { date: addDays(today, -10), direction: 'expense', category: 'Feed and hay', cents: 42000 });
+  await save(ops, REMINDER, { title: 'Preg check the heifers', due: addDays(today, 12) });
+
+  return store.get(FARM, rec.id);
+}
+
+// ---------------------------------------------------------------- home dashboard
+// A read-only dashboard over records already stored, plus navigation shortcuts. It reuses the modules'
+// own withdrawal / re-entry / pre-harvest calculations (module.dashboard) and the shared helpers in
+// core/dashboard.js; it never changes the data model or recomputes those dates differently.
+
+const levelClass = l => (l === 'red' ? 'att-red' : 'att-amber');
+
+// "Bennett" → "Bennett County", but "Bennett County" (already typed with the word) stays as is.
+const countyLabel = county => {
+  const c = (county || '').trim();
+  return c ? (/\bcounty$/i.test(c) ? c : `${c} County`) : '';
+};
+
+function heroHTML(farm, src, hasCustom, today) {
+  // The header photo, with the operation name and today's date over a dark scrim. The <img> falls back
+  // to the bundled default on error (wired in JS — inline handlers are blocked by the CSP).
+  return `<section class="hero" aria-label="Farm header">
+    <img class="hero-img" id="heroImg" src="${esc(src)}" alt="" data-default="${esc(DEFAULT_HEADER)}">
+    <div class="hero-scrim"></div>
+    <div class="hero-text"><h1>${esc(farm.name)}</h1><p>${esc(showDate(today))}</p></div>
+    <div class="hero-actions no-print">
+      <label class="btn hero-btn" for="heroFile">Change photo</label>
+      <input type="file" id="heroFile" accept="image/*" capture="environment" hidden>
+      ${hasCustom ? '<button type="button" class="btn hero-btn" id="heroRemove">Remove photo</button>' : ''}
+    </div>
+    <p class="error no-print" id="heroErr" role="alert" hidden></p>
+  </section>`;
+}
+
+const attentionHTML = rows => `<section class="card attention" aria-labelledby="attTitle"><h2 id="attTitle">Needs attention</h2>
+  <ul class="att-list">${rows.map(r => `<li class="${levelClass(r.level)}"><a href="${esc(r.href)}">${esc(r.text)}</a></li>`).join('')}</ul></section>`;
+
+function glanceHTML(cards) {
+  const card = c => c.money
+    ? `<a class="stat stat-wide" href="${esc(c.href)}"><span class="stat-label">Money this year</span>
+        <span class="stat-money"><span>In ${esc(formatCents(c.income))}</span><span>Out ${esc(formatCents(c.expense))}</span><span class="net">Net ${esc(formatCents(c.net))}</span></span></a>`
+    : `<a class="stat" href="${esc(c.href)}"><span class="stat-label">${esc(c.label)}</span>
+        ${c.zero ? `<span class="stat-empty">${esc(c.empty)}</span>` : `<span class="stat-value">${esc(c.value)}</span>${c.sub ? `<span class="stat-sub">${esc(c.sub)}</span>` : ''}`}</a>`;
+  return `<section aria-labelledby="glanceTitle"><h2 id="glanceTitle" class="sr-head">At a glance</h2>
+    <div class="stats">${cards.map(card).join('')}</div></section>`;
+}
+
+const quickHTML = items => `<section aria-labelledby="quickTitle"><h2 id="quickTitle" class="sr-head">Quick add</h2>
+  <div class="quick">${items.map(q => `<a class="btn btn-primary btn-big quick-btn" href="${esc(q.href)}">${esc(q.label)}${q.need ? `<small>${esc(q.need)}</small>` : ''}</a>`).join('')}</div></section>`;
+
+const comingHTML = items => `<section class="card" aria-labelledby="comingTitle"><h2 id="comingTitle">Coming up</h2>
+  <ul class="rows">${items.map(i => `<li><a href="${esc(i.href)}"><b>${esc(showDate(i.date))}</b><span class="sub">${esc(i.text)}</span></a></li>`).join('')}</ul></section>`;
+
+const recentHTML = items => `<section class="card" aria-labelledby="recentTitle"><h2 id="recentTitle">Recent activity</h2>
+  <ul class="rows">${items.map(i => `<li><a href="${esc(i.href)}"><b>${esc(showDate(i.date))}</b><span class="sub">${esc(i.text)}</span></a></li>`).join('')}</ul></section>`;
+
+const checklistHTML = steps => `<section class="card" aria-labelledby="startTitle"><h2 id="startTitle">Getting started</h2>
+  <p class="sub">A few steps to set up your records. Each one checks off on its own as you go.</p>
+  <ul class="checklist">${steps.map(s => `<li class="${s.done ? 'done' : ''}">${s.done ? '<span class="tick" aria-hidden="true">✓</span>' : '<span class="tick" aria-hidden="true">○</span>'}
+    ${s.done ? `<span>${esc(s.label)}</span>` : `<a href="${esc(s.href)}">${esc(s.label)}</a>`}</li>`).join('')}</ul></section>`;
 
 async function homeView(ctx) {
   const { farm, store: ops } = ctx;
   const mods = modulesFor(farm);
   const operations = await listOperations(store);
-  const due = todayList(await ops.list(REMINDER), isoDay());
-  const extra = (await Promise.all(mods.filter(m => typeof m.today === 'function').map(m => m.today(ctx)))).flat();
-  const status = accountStatus({ persistent: store.persistent, pending: await store.pendingChanges() });
-  const where = [farm.county && `${farm.county} County`, farm.state].filter(Boolean).join(', ');
-  const item = (r, cls) => `<li class="${cls}"><span><b>${esc(r.data.title)}</b><span class="sub"> · ${cls === 'overdue' ? 'was due ' : ''}${esc(showDate(r.data.due))}</span></span>
-      <button type="button" class="btn" data-done="${esc(r.id)}" aria-label="Mark done: ${esc(r.data.title)}">Done</button></li>`;
-  const anything = due.overdue.length + due.today.length + due.soon.length + extra.length;
+  const today = isoDay();
+
+  // Shared data, read once (no per-row storage reads).
+  const openReminders = (await ops.list(REMINDER)).filter(r => !r.data.done);
+  const userReminders = openReminders.filter(r => !r.data.source); // module-made ones surface via withdrawal/REI/PHI + Coming up
+  const products = await ops.list(PRODUCT);
+  const stock = await ops.list(STOCK);
+  const haveMap = onHand(stock.map(s => s.data));
+  const usedIds = new Set(stock.map(s => s.data.productId));
+  const land = await ops.list(LAND);
+  const money = ctx.can('money') ? await ops.list(MONEY) : [];
+  const year = String(new Date().getFullYear());
+  const msum = yearSummary(money.map(m => m.data), year);
   const lastBackup = await store.getVault('lastBackupAt', null);
-  const backupDays = lastBackup ? Math.floor((Date.now() - new Date(lastBackup).getTime()) / 86400000) : null;
-  const backupDue = backupOverdue(lastBackup);
-  app.innerHTML = `<div><h1>${esc(farm.name)}</h1><p class="lead">${esc(farm.ownerName)}${where ? ` · ${esc(where)}` : ''}</p>
-      ${operations.length > 1 ? `<label class="field switcher"><span>Operation</span><select id="opSwitch">${operations.map(o => `<option value="${esc(o.id)}"${o.id === ctx.opId ? ' selected' : ''}>${esc(o.data.name)}</option>`).join('')}</select></label>` : ''}</div>
+
+  // Each module's contribution (its stat card, withdrawal/REI/PHI alerts, recent records, quick-add).
+  const dmods = mods.filter(m => typeof m.dashboard === 'function');
+  const contrib = await Promise.all(dmods.map(m => m.dashboard(ctx)));
+  const withdrawals = contrib.flatMap(c => c.withdrawals || []);
+  const reentries = contrib.flatMap(c => c.reentries || []);
+  const preharvests = contrib.flatMap(c => c.preharvests || []);
+
+  // Needs attention.
+  const attention = needsAttention({
+    reminders: userReminders, today, withdrawals, reentries, preharvests,
+    supplies: lowOrEmptySupplies(products, haveMap, usedIds),
+    backup: { overdue: backupOverdue(lastBackup), lastIso: lastBackup, href: '#/backup' },
+  });
+
+  // At a glance: land, then each module's stat card (head, crops), then money.
+  const lt = landTotals(land);
+  const glance = [{ label: 'Land', value: `${lt.acres} ac`, sub: `${lt.fields} field${lt.fields === 1 ? '' : 's'}`, href: '#/land', zero: lt.fields === 0, empty: 'No land yet — add your first field' }];
+  for (const c of contrib) if (c.glance) glance.push({ label: c.glance.label, value: c.glance.value, sub: c.glance.sub, href: c.glance.href, zero: c.glance.zero, empty: c.glance.emptyText });
+  if (ctx.can('money')) glance.push({ money: true, income: msum.income, expense: msum.expense, net: msum.net, href: '#/money' });
+
+  // Quick add: spray, treatment (from modules), then sale/expense and reminder.
+  const rank = q => (/spray/i.test(q.label) ? 0 : /treatment/i.test(q.label) ? 1 : 2);
+  const quick = contrib.flatMap(c => c.quickAdd || []).sort((a, b) => rank(a) - rank(b));
+  if (ctx.can('money')) quick.push({ label: 'Add a sale or expense', href: '#/money/new' });
+  quick.push({ label: 'Add a reminder', href: '#/reminders/new' });
+
+  // Coming up: the one chronological timeline from open reminders (which already include the modules'
+  // withdrawal/REI/PHI clear dates), soonest first.
+  const coming = comingUp(openReminders.map(r => ({ date: r.data.due, text: r.data.title, href: `#/reminders/${encodeURIComponent(r.id)}` })), today, 5);
+
+  // Recent activity: module records (treatments, sprays, harvests, weights) plus money entries.
+  const moneyRecent = money.map(m => ({ date: m.data.date, ts: m.createdAt, href: `#/money/${encodeURIComponent(m.id)}`,
+    text: `${m.data.direction === INCOME ? '+' : '−'}${formatCents(m.data.cents)} · ${m.data.category || ''}${m.data.note ? ` — ${String(m.data.note).split('\n')[0]}` : ''}` }));
+  const allRecent = [...contrib.flatMap(c => c.recent || []), ...moneyRecent];
+  const recent = recentActivity(allRecent, 5);
+
+  // Empty operation → a getting-started checklist instead of empty sections. A reminder on its own
+  // counts as a start, so the dashboard (not the checklist) shows once there's anything to surface.
+  const hasLand = land.length > 0;
+  const hasCropOrAnimal = contrib.some(c => c.hasRecords);
+  const hasActivity = allRecent.length > 0;
+  const empty = isEmptyFarm({ hasLand, hasCropOrAnimal, hasActivity: hasActivity || openReminders.length > 0 });
+
+  const headerRec = await getHeader(ops);
+  const src = headerRec?.data?.dataUrl || DEFAULT_HEADER;
+  const where = [countyLabel(farm.county), farm.state].filter(Boolean).join(', ');
+
+  const demoBanner = isDemo(farm)
+    ? `<div class="note demo-banner no-print"><b>You're exploring the demo.</b> Tap around — nothing here is your real farm.
+        <a class="btn btn-primary" href="#/setup/new">Set up my own farm</a></div>`
+    : '';
+  const wiz = await store.getMeta(WIZARD_META);
+  const resumeBanner = !isDemo(farm) && wiz && wiz.opId === ctx.opId && wiz.status === 'paused'
+    ? `<div class="note demo-banner no-print"><b>You paused the setup walk-through.</b> Pick up where you left off any time.
+        <a class="btn btn-primary" href="#/setup/wizard">Finish setting up</a></div>`
+    : '';
+
+  app.innerHTML = `${heroHTML(farm, src, !!headerRec, today)}
+    ${demoBanner}${resumeBanner}
+    <p class="lead home-who">${esc(farm.ownerName)}${where ? ` · ${esc(where)}` : ''}</p>
+    ${operations.length > 1 ? `<label class="field switcher"><span>Operation</span><select id="opSwitch">${operations.map(o => `<option value="${esc(o.id)}"${o.id === ctx.opId ? ' selected' : ''}>${esc(o.data.name)}</option>`).join('')}</select></label>` : ''}
     ${reviewCount ? `<p class="note warn no-print"><a href="#/review">${reviewCount} record${reviewCount === 1 ? '' : 's'} need review</a> — hidden from your lists because of a problem.</p>` : ''}
-    ${backupDue ? `<p class="note warn no-print">${lastBackup ? `Last backup: ${esc(new Date(lastBackup).toLocaleDateString())} (${backupDays} days ago).` : 'You haven’t backed up yet.'} <a href="#/backup">Back up now</a></p>` : ''}
-    <section class="card" aria-labelledby="todayTitle"><h2 id="todayTitle">Today</h2>
-      ${anything ? `<ul class="today">
-          ${due.overdue.map(r => item(r, 'overdue')).join('')}${due.today.map(r => item(r, 'due')).join('')}${due.soon.map(r => item(r, 'soon')).join('')}
-          ${extra.map(t => `<li>${t.href ? `<a href="${esc(t.href)}">${esc(t.text)}</a>` : esc(t.text)}</li>`).join('')}</ul>`
-        : '<p class="sub">Nothing due in the next week. Things like preg checks, withdrawal dates and spray windows will show here.</p>'}
-      <div class="row"><a class="btn" href="#/reminders/new">Add a reminder</a></div>
-    </section>
-    <section class="cards" aria-label="Records">
-      ${mods.map(m => `<article class="card"><h2>${esc(m.title)}</h2><p class="sub">${esc(m.summary)}</p>
-        ${ready(m) ? `<a class="btn btn-primary" href="#/${esc(m.route)}">Open ${esc(m.title)}</a>` : '<p><span class="chip">Coming soon</span></p>'}</article>`).join('')}
-    </section>
-    <section class="note${!store.persistent ? ' warn' : ''}" aria-label="Where your records are kept">
-      <p>${esc(status.text)}</p><p><a href="#/backup">Download a backup</a></p>
-    </section>`;
+    ${!store.persistent ? '<p class="note warn no-print">This browser may clear records when space is low. Download a backup to keep them safe. <a href="#/backup">Backup</a></p>' : ''}
+    ${empty
+      ? `${checklistHTML(gettingStarted({ hasLand, hasCropOrAnimal, hasActivity, hasBackup: !!lastBackup, grows: farm.crops, runsLivestock: farm.livestock }))}
+         <p class="row no-print wiz-resume"><a class="btn" href="#/setup/wizard">Walk me through setup</a><button type="button" class="btn" id="tourBtn">Show me around</button></p>
+         ${quickHTML(quick)}`
+      : `${attention.length ? attentionHTML(attention) : ''}
+         ${glanceHTML(glance)}
+         ${quickHTML(quick)}
+         ${coming.length ? comingHTML(coming) : ''}
+         ${recent.length ? recentHTML(recent) : ''}`}`;
+
+  wireHero(ctx);
   app.querySelector('#opSwitch')?.addEventListener('change', async e => { await switchOperation(store, e.target.value); render(); });
-  app.querySelectorAll('[data-done]').forEach(b => b.addEventListener('click', async () => {
-    const r = await ops.get(REMINDER, b.dataset.done);
-    if (r) await ops.put(REMINDER, { ...r.data, done: true }, { id: r.id });
-    render();
+  app.querySelector('#tourBtn')?.addEventListener('click', () => startTour(farm));
+
+  // Auto-show the walk-through once, right after guided setup finishes (never on the demo, never twice).
+  if (!isDemo(farm) && await store.getVault('tourPending', false)) {
+    await store.setVault('tourPending', false);
+    if (!(await store.getVault(TOUR_SEEN, false))) startTour(farm);
+  }
+}
+
+/** Wire the header photo: fall back to the default on error, pick/replace a photo, remove it. */
+function wireHero(ctx) {
+  const ops = ctx.store;
+  const img = app.querySelector('#heroImg');
+  img?.addEventListener('error', () => { if (img.src && !img.src.endsWith(img.dataset.default)) img.src = img.dataset.default; }, { once: false });
+  const err = app.querySelector('#heroErr');
+  const fail = msg => { if (err) { err.textContent = msg; err.hidden = false; } };
+  app.querySelector('#heroFile')?.addEventListener('change', async e => {
+    const file = e.target.files?.[0]; e.target.value = '';
+    if (err) err.hidden = true;
+    if (!file) return;
+    try { await setHeader(ops, await resizeHeaderPhoto(file)); render(); }
+    catch (x) { fail(x.message); }
+  });
+  app.querySelector('#heroRemove')?.addEventListener('click', () => confirmClick(app.querySelector('#heroRemove'), 'Tap again to remove', async () => {
+    try { await clearHeader(ops); render(); } catch (x) { fail(x.message); }
   }));
 }
 
@@ -271,7 +718,9 @@ function moreView(ctx) {
     ['/errorlog', 'Error log', 'Recent problems on this device'],
     ['/about', 'About & disclaimer', 'How your records are kept, and what this app is not'],
   ];
-  app.innerHTML = `<h1>More</h1><nav aria-label="More"><ul class="tiles">${tiles.map(([href, title, sub]) => `<li><a href="#${href}"><b>${esc(title)}</b><span class="sub">${esc(sub)}</span></a></li>`).join('')}</ul></nav>`;
+  app.innerHTML = `<h1>More</h1><nav aria-label="More"><ul class="tiles">${tiles.map(([href, title, sub]) => `<li><a href="#${href}"><b>${esc(title)}</b><span class="sub">${esc(sub)}</span></a></li>`).join('')}</ul></nav>
+    <p class="row no-print"><button type="button" class="btn btn-big" id="tourBtn">Show me around the app</button></p>`;
+  app.querySelector('#tourBtn').addEventListener('click', () => startTour(ctx.farm));
 }
 const reviewCountOf = () => store.quarantineList().length;
 let reviewCount = 0;
@@ -500,13 +949,7 @@ async function backupView(ctx) {
     ${restoreSection('Replaces everything on this device with what is in the file. Use it on a new phone, or after losing one. A snapshot is saved first.')}`;
   app.querySelector('#download').addEventListener('click', async () => {
     try {
-      const backup = await makeBackup(store);
-      const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 1)], { type: 'application/json' }));
-      const a = Object.assign(document.createElement('a'), { href: url, download: backupFileName(ctx.farm.name) });
-      document.body.append(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      await store.setVault('lastBackupAt', new Date().toISOString());
-      await saveSnapshot(store, 'Manual backup'); // keep the recent backups on-device too
+      await downloadBackup(ctx.farm.name);
       const sub = app.querySelector('#dlTitle')?.closest('.card')?.querySelector('.sub');
       if (sub) sub.textContent = `Last backup: ${new Date().toLocaleDateString()}.`;
     } catch (x) { logError(store, 'backup', x.message); }

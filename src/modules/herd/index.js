@@ -6,7 +6,7 @@ import { registerModule } from '../../core/modules.js';
 import { isoDay } from '../../core/dates.js';
 import { PRODUCT, LAND, CONTACT } from '../../core/entities.js';
 import {
-  ANIMAL, WEIGHT, TREATMENT, SEX, STATUS,
+  ANIMAL, WEIGHT, TREATMENT, SEX, STATUS, ROUTE, TREATMENT_KINDS,
   animalFields, weightFields, treatmentFields, saleFields,
   saveAnimal, saveWeight, saveTreatment, removeTreatment, recordSale,
   activeWithdrawals, summarize, showDate,
@@ -20,7 +20,11 @@ import {
 const label = (list, val) => list.find(([v]) => v === val)?.[1] || val || '';
 const latestBy = (records, key) => {
   const by = {};
-  for (const r of records) { const k = r.data[key]; if (!by[k] || r.data.date > by[k].data.date) by[k] = r; }
+  for (const r of records) {
+    const k = r.data[key], cur = by[k];
+    // Most recent by date; for two on the same day, the one entered later (higher createdAt) wins.
+    if (!cur || r.data.date > cur.data.date || (r.data.date === cur.data.date && r.createdAt > cur.createdAt)) by[k] = r;
+  }
   return by;
 };
 
@@ -28,7 +32,8 @@ const latestBy = (records, key) => {
 async function refOptions(ops, fields) {
   const refs = {};
   for (const f of fields.filter(x => x.type === 'ref')) {
-    refs[f.refType] = (await ops.list(f.refType)).map(r => ({ id: r.id, label: r.data.name || r.data.tag || '—' }));
+    const rows = (await ops.list(f.refType)).filter(f.refFilter || (() => true));
+    refs[f.refType] = rows.map(r => ({ id: r.id, label: r.data.name || r.data.tag || '—' }));
   }
   return refs;
 }
@@ -48,6 +53,43 @@ export default registerModule({
       text: `${due.length} head still in withdrawal — do not ship (first clears ${showDate(due[0].until)})`,
       href: '#/herd',
     }];
+  },
+
+  // Home dashboard: this module's stat card, withdrawal alerts, recent treatments/weights and quick-add.
+  // Read-only over stored records; it reuses activeWithdrawals/summarize rather than recomputing dates.
+  async dashboard(ctx) {
+    const ops = ctx.store, today = isoDay();
+    const animals = await ops.list(ANIMAL);
+    const landById = Object.fromEntries((await ops.list(LAND)).map(l => [l.id, l.data.name]));
+    const products = Object.fromEntries((await ops.list(PRODUCT)).map(p => [p.id, p.data.name]));
+    const animalById = Object.fromEntries(animals.map(a => [a.id, a]));
+    const treatments = await ops.list(TREATMENT);
+    const weights = await ops.list(WEIGHT);
+    const sum = summarize(animals, landById);
+    const due = await activeWithdrawals(ops, today);
+    const withdrawals = due.map(d => {
+      const t = treatments.find(x => x.data.animalId === d.animal.id && x.data.meatUntil === d.until);
+      return {
+        tag: `${d.animal.data.tag}${d.animal.data.name ? ` (${d.animal.data.name})` : ''}`,
+        product: t ? products[t.data.productId] || '' : '', until: d.until,
+        href: `#/herd/a/${encodeURIComponent(d.animal.id)}`,
+      };
+    });
+    const tagOf = id => animalById[id]?.data.tag || '';
+    const recent = [
+      ...treatments.map(t => ({ date: t.data.date, ts: t.createdAt, href: `#/herd/a/${encodeURIComponent(t.data.animalId)}`,
+        text: `Treated ${tagOf(t.data.animalId)}${products[t.data.productId] ? ` — ${products[t.data.productId]}` : ''}${t.data.reason ? ` (${t.data.reason})` : ''}` })),
+      ...weights.map(w => ({ date: w.data.date, ts: w.createdAt, href: `#/herd/a/${encodeURIComponent(w.data.animalId)}`,
+        text: `Weighed ${tagOf(w.data.animalId)} — ${w.data.lb} lb` })),
+    ];
+    const current = animals.filter(a => a.data.status === 'current');
+    const addHref = current.length === 1 ? `#/herd/a/${encodeURIComponent(current[0].id)}` : current.length ? '#/herd' : '#/herd/new';
+    return {
+      glance: { key: 'head', label: 'Head count', value: sum.head, sub: sum.byGroup.length ? `${sum.byGroup.length} group${sum.byGroup.length === 1 ? '' : 's'}` : '', href: '#/herd', zero: sum.head === 0, emptyText: 'No livestock yet — add your first head' },
+      withdrawals, recent,
+      quickAdd: [{ label: 'Record a treatment', href: addHref, need: current.length ? '' : 'No animals yet' }],
+      hasRecords: animals.length > 0,
+    };
   },
 
   async render(el, ctx) {
@@ -185,13 +227,13 @@ async function logTreatment(el, ctx, conditionId) {
   const fields = [
     { key: 'animalId', label: 'Animal', type: 'ref', refType: ANIMAL, required: true },
     { key: 'date', label: 'Date', type: 'date', required: true },
-    { key: 'productId', label: 'Drug given (from Supplies)', type: 'ref', refType: PRODUCT, required: true, hint: 'Pick the medicine. Its withdrawal sets the "do not ship" reminder.' },
+    { key: 'productId', label: 'Drug given (from Supplies)', type: 'ref', refType: PRODUCT, refFilter: r => TREATMENT_KINDS.includes(r.data.kind), required: true, hint: 'Pick the medicine. Its withdrawal sets the "do not ship" reminder.' },
     { key: 'amount', label: 'Amount given', type: 'number', min: 0, max: 1e6 },
     { key: 'route', label: 'How given', type: 'select', options: [['SQ', 'Under the skin (SQ)'], ['IM', 'In the muscle (IM)'], ['oral', 'By mouth'], ['pour', 'Pour-on'], ['other', 'Other']] },
   ];
   const refs = {
     [ANIMAL]: animals.map(a => ({ id: a.id, label: `${a.data.tag}${a.data.name ? ` · ${a.data.name}` : ''}` })),
-    [PRODUCT]: products.map(p => ({ id: p.id, label: p.data.name })),
+    [PRODUCT]: products.filter(p => TREATMENT_KINDS.includes(p.data.kind)).map(p => ({ id: p.id, label: p.data.name })),
   };
 
   el.innerHTML = `<div><p class="no-print"><a href="#/herd/health/c/${encodeURIComponent(conditionId)}">← ${ui.esc(c.name)}</a></p><h1>Log a treatment</h1>
@@ -340,7 +382,7 @@ async function animalPage(el, ctx, id, sub) {
   if (sub === 'edit') return animalForm(el, ctx, animal);
 
   const land = await ops.get(LAND, animal.data.groupId);
-  const weights = (await ops.list(WEIGHT)).filter(w => w.data.animalId === id).sort((a, b) => b.data.date.localeCompare(a.data.date));
+  const weights = (await ops.list(WEIGHT)).filter(w => w.data.animalId === id).sort((a, b) => b.data.date.localeCompare(a.data.date) || b.createdAt - a.createdAt);
   const treatments = (await ops.list(TREATMENT)).filter(t => t.data.animalId === id).sort((a, b) => b.data.date.localeCompare(a.data.date));
   const productList = await ops.list(PRODUCT);
   const products = Object.fromEntries(productList.map(p => [p.id, p.data.name]));
@@ -369,7 +411,7 @@ async function animalPage(el, ctx, id, sub) {
     </section>
     <section class="card"><h2>Treatments</h2>
       ${treatments.length ? `<ul class="rows plain">${treatments.map(t => `<li><span><b>${ui.esc(products[t.data.productId] || 'Medicine')}</b>
-        <span class="sub">${ui.esc(showDate(t.data.date))}${t.data.amount ? ` · ${t.data.amount}` : ''}${t.data.reason ? ` · ${ui.esc(t.data.reason)}` : ''}${t.data.meatUntil ? ` · clears ${ui.esc(showDate(t.data.meatUntil))}` : ''}</span></span>
+        <span class="sub">${ui.esc(showDate(t.data.date))}${t.data.amount ? ` · ${t.data.amount}` : ''}${t.data.route ? ` · ${ui.esc(label(ROUTE, t.data.route))}` : ''}${t.data.reason ? ` · ${ui.esc(t.data.reason)}` : ''}${t.data.meatUntil ? ` · clears ${ui.esc(showDate(t.data.meatUntil))}` : ''}</span></span>
         ${ctx.can('edit') ? `<button type="button" class="btn btn-danger" data-del-treat="${ui.esc(t.id)}">Delete</button>` : ''}</li>`).join('')}</ul>` : '<p class="sub">No treatments yet.</p>'}
       ${ctx.can('edit') ? `${vetLine}${restrictedNote(ui, productList)}<form id="treatForm" novalidate><h3>Record a treatment</h3>${ui.fieldsHTML(treatmentFields, { date: isoDay() }, { refs: await refOptions(ops, treatmentFields) })}
         <p class="hint">Picks a medicine from Supplies, takes the amount out of stock, and sets a reminder for its meat and milk withdrawal.</p>

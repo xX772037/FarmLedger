@@ -34,9 +34,12 @@ export const plantingFields = [
 // South Dakota pesticide application records (ARSD 12:56:07:01) must capture date, location, crop,
 // product + EPA reg. no., amount, target pest and applicator (plus weather for aerial). Field and crop
 // come from the planting; the product's EPA number is pulled in on save.
+// The supply kinds applied to a field: crop inputs, not animal-health products.
+export const APPLICATION_KINDS = ['chemical', 'seed', 'fertilizer'];
+
 export const applicationFields = [
   { key: 'date', label: 'Date', type: 'date', required: true },
-  { key: 'productId', label: 'Product from Supplies', type: 'ref', refType: PRODUCT, required: true, hint: 'Seed, fertilizer or chemical. Add it under Supplies first; re-entry and pre-harvest come from there.' },
+  { key: 'productId', label: 'Product from Supplies', type: 'ref', refType: PRODUCT, refFilter: r => APPLICATION_KINDS.includes(r.data.kind), required: true, hint: 'Seed, fertilizer or chemical. Add it under Supplies first; re-entry and pre-harvest come from there.' },
   { key: 'pest', label: 'Target pest', type: 'text', required: true, max: 80, hint: 'The weed, insect or disease treated — required on the record.' },
   { key: 'amount', label: 'Amount used', type: 'number', min: 0, max: 1e7, hint: 'In the unit the supply is counted in. Comes out of what you have on hand.' },
   { key: 'acres', label: 'Acres covered', type: 'number', min: 0, max: 1e6 },
@@ -183,6 +186,23 @@ export async function activeReentry(ops, today) {
     const prev = out.find(x => x.planting.id === p.id);
     if (!prev) out.push({ planting: p, name, until: a.data.reiUntil });
     else if (a.data.reiUntil > prev.until) prev.until = a.data.reiUntil;
+  }
+  return out.sort((x, y) => (x.until < y.until ? -1 : 1));
+}
+
+/** Growing fields that can't be harvested yet because a pre-harvest interval (PHI) hasn't passed,
+ *  earliest-harvest date first. Reads the stored phiUntil — the same date shown on the planting page. */
+export async function activePreharvest(ops, today) {
+  const plantings = new Map((await ops.list(PLANTING)).map(p => [p.id, p]));
+  const fields = new Map((await ops.list(LAND)).map(l => [l.id, l.data.name]));
+  const out = [];
+  for (const a of await ops.list(APPLICATION)) {
+    const p = plantings.get(a.data.plantingId);
+    if (!p || p.data.status !== 'growing' || !a.data.phiUntil || a.data.phiUntil <= today) continue;
+    const name = fields.get(p.data.fieldId) || p.data.crop;
+    const prev = out.find(x => x.planting.id === p.id);
+    if (!prev) out.push({ planting: p, name, until: a.data.phiUntil });
+    else if (a.data.phiUntil > prev.until) prev.until = a.data.phiUntil;
   }
   return out.sort((x, y) => (x.until < y.until ? -1 : 1));
 }

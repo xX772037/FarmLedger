@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Farm field at sunrise">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8fc3e6"/>
+      <stop offset="0.55" stop-color="#cfe6f2"/>
+      <stop offset="1" stop-color="#f3ead0"/>
+    </linearGradient>
+    <linearGradient id="field" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7fae4e"/>
+      <stop offset="1" stop-color="#4f7d2e"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="400" fill="url(#sky)"/>
+  <circle cx="930" cy="120" r="54" fill="#f6d679" opacity="0.9"/>
+  <path d="M0 250 Q 300 210 600 248 T 1200 240 V400 H0 Z" fill="#9bbf6b"/>
+  <path d="M0 290 Q 350 260 700 292 T 1200 286 V400 H0 Z" fill="url(#field)"/>
+  <g stroke="#3c5f23" stroke-width="3" opacity="0.5">
+    <path d="M0 330 Q 600 300 1200 330"/>
+    <path d="M0 360 Q 600 332 1200 360"/>
+    <path d="M0 392 Q 600 366 1200 392"/>
+  </g>
+  <g fill="#7a5230">
+    <rect x="120" y="300" width="4" height="40"/><rect x="200" y="296" width="4" height="44"/>
+    <rect x="280" y="300" width="4" height="40"/><rect x="360" y="297" width="4" height="43"/>
+    <path d="M120 310 H364 M120 322 H364" stroke="#7a5230" stroke-width="3" fill="none"/>
+  </g>
+  <g fill="#2f2a26">
+    <path d="M910 322 h44 v20 h-44 z"/><path d="M905 322 h10 v20 h-10 z"/><rect x="915" y="342" width="6" height="12"/><rect x="945" y="342" width="6" height="12"/><path d="M905 322 l6 -8 h40 l4 8 z"/>
+    <path d="M1010 326 h40 v18 h-40 z"/><rect x="1014" y="344" width="6" height="11"/><rect x="1040" y="344" width="6" height="11"/><path d="M1008 326 l6 -7 h36 l4 7 z"/>
+  </g>
+</svg>

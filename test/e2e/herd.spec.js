@@ -58,6 +58,81 @@ test('add an animal, weigh it, and see it in the head count', async ({ page }) =
   expect(errors).toEqual([]);
 });
 
+test('the treatment medicine list shows only animal-health supplies, not crop inputs', async ({ page }) => {
+  await setUp(page);
+  await openMore(page, 'Supplies');
+  await page.getByRole('link', { name: 'Add a supply' }).click();
+  await page.getByLabel('Name').fill('Vision 7');
+  await page.getByLabel('Kind').selectOption('vaccine');
+  await page.getByLabel('Counted in').selectOption('dose');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('link', { name: 'Add a supply' }).click();
+  await page.getByLabel('Name').fill('Roundup');
+  await page.getByLabel('Kind').selectOption('chemical'); // a crop input
+  await page.getByLabel('Counted in').selectOption('gal');
+  await page.getByRole('button', { name: 'Save' }).click();
+
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Herd' }).click();
+  await page.getByRole('link', { name: 'Add an animal' }).click();
+  await page.getByLabel('Tag or ID').fill('606');
+  await page.getByLabel('Sex').selectOption('cow');
+  await page.getByRole('button', { name: 'Add animal' }).click();
+
+  const sel = page.locator('#treatForm').getByLabel('Medicine from Supplies');
+  await expect(sel.locator('option', { hasText: 'Vision 7' })).toHaveCount(1);
+  await expect(sel.locator('option', { hasText: 'Roundup' })).toHaveCount(0);
+});
+
+test('a treatment records how it was given, and shows it in the history', async ({ page }) => {
+  const errors = errorsOf(page);
+  await setUp(page);
+  await openMore(page, 'Supplies');
+  await page.getByRole('link', { name: 'Add a supply' }).click();
+  await page.getByLabel('Name').fill('Draxxin');
+  await page.getByLabel('Kind').selectOption('medicine');
+  await page.getByLabel('Counted in').selectOption('ml');
+  await page.getByRole('button', { name: 'Save' }).click();
+
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Herd' }).click();
+  await page.getByRole('link', { name: 'Add an animal' }).click();
+  await page.getByLabel('Tag or ID').fill('505');
+  await page.getByLabel('Sex').selectOption('steer');
+  await page.getByRole('button', { name: 'Add animal' }).click();
+
+  const tf = page.locator('#treatForm');
+  await tf.getByLabel('Medicine from Supplies').selectOption({ label: 'Draxxin' });
+  await tf.getByLabel('How given').selectOption('IM');
+  await tf.getByRole('button', { name: 'Save treatment' }).click();
+
+  await expect(page.locator('.card', { hasText: 'Treatments' })).toContainText('In the muscle (IM)');
+  expect(errors).toEqual([]);
+});
+
+test('the latest weight is the one entered last when two are on the same day', async ({ page }) => {
+  const errors = errorsOf(page);
+  await setUp(page);
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Herd' }).click();
+  await page.getByRole('link', { name: 'Add an animal' }).click();
+  await page.getByLabel('Tag or ID').fill('404');
+  await page.getByLabel('Sex').selectOption('cow');
+  await page.getByRole('button', { name: 'Add animal' }).click();
+
+  const wf = page.locator('#weightForm');
+  await wf.getByLabel('Date').fill('2026-06-01');
+  await wf.getByLabel('Weight (lb)').fill('600');
+  await wf.getByRole('button', { name: 'Save weight' }).click();
+  await expect(page.locator('.rows.plain')).toContainText('600 lb'); // first one recorded before the second
+  await wf.getByLabel('Date').fill('2026-06-01');
+  await wf.getByLabel('Weight (lb)').fill('650');
+  await wf.getByRole('button', { name: 'Save weight' }).click();
+
+  // the heavier weight, entered second, is the latest — on the animal page and in the roster
+  await expect(page.getByText('Latest: 650 lb on', { exact: false })).toBeVisible();
+  await page.getByRole('link', { name: '← Herd' }).click();
+  await expect(page.getByRole('link', { name: /404 .*650 lb/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test('treating from Supplies sets a withdrawal reminder that shows on Today', async ({ page }) => {
   const errors = errorsOf(page);
   await setUp(page);
@@ -85,9 +160,9 @@ test('treating from Supplies sets a withdrawal reminder that shows on Today', as
   await expect(page.getByText('In withdrawal.', { exact: false })).toBeVisible();
   await expect(page.locator('.card', { hasText: 'Treatments' })).toContainText('clears');
 
-  // Today surfaces it (the clear date is 21 days out, so it rides the module line, not the 7-day reminder window)
+  // the home dashboard surfaces it under "Needs attention"
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
-  await expect(page.getByText(/head still in withdrawal/)).toBeVisible();
+  await expect(page.getByText(/in withdrawal.*do not ship/)).toBeVisible();
   expect(errors).toEqual([]);
 });
 

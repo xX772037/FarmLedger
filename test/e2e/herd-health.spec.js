@@ -89,8 +89,8 @@ test('log a treatment from a condition: it sets the do-not-ship withdrawal remin
   // lands on the animal, now in withdrawal
   await expect(h1(page)).toHaveText('601');
   await expect(page.getByText('In withdrawal.', { exact: false })).toBeVisible();
-  // and Home shows the do-not-ship line
+  // and Home shows the do-not-ship line under "Needs attention"
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
-  await expect(page.getByText(/head still in withdrawal — do not ship/)).toBeVisible();
+  await expect(page.getByText(/in withdrawal.*do not ship/)).toBeVisible();
   expect(errors).toEqual([]);
 });

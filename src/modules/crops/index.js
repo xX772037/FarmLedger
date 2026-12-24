@@ -9,16 +9,17 @@ import {
   PLANTING, APPLICATION, HARVEST, STATUS,
   plantingFields, applicationFields, harvestFields, saleFields,
   savePlanting, saveApplication, removeApplication, saveHarvest, recordSale,
-  activeReentry, summarize, showDate,
+  activeReentry, activePreharvest, summarize, showDate,
 } from './crops.js';
-import { CATALOG_SECTIONS, catalogItems, addedNames, addSupplyFromCatalog, rupNoteFor, rupNoteForName } from './catalog.js';
+import { CATALOG_SECTIONS, CHEMICAL_TYPES, catalogItems, addedNames, addSupplyFromCatalog, rupNoteFor, rupNoteForName } from './catalog.js';
 
 const label = (list, val) => list.find(([v]) => v === val)?.[1] || val || '';
 
 async function refOptions(ops, fields) {
   const refs = {};
   for (const f of fields.filter(x => x.type === 'ref')) {
-    refs[f.refType] = (await ops.list(f.refType)).map(r => ({ id: r.id, label: r.data.name || '—' }));
+    const rows = (await ops.list(f.refType)).filter(f.refFilter || (() => true));
+    refs[f.refType] = rows.map(r => ({ id: r.id, label: r.data.name || '—' }));
   }
   return refs;
 }
@@ -37,6 +38,42 @@ export default registerModule({
     const due = await activeReentry(ctx.store, isoDay());
     if (!due.length) return [];
     return [{ text: `${due.length} field${due.length > 1 ? 's' : ''} in re-entry — stay out (first clears ${showDate(due[0].until)})`, href: '#/crops' }];
+  },
+
+  // Home dashboard: this module's stat card, re-entry/pre-harvest alerts, recent sprays/harvests and
+  // quick-add. Read-only; reuses activeReentry/activePreharvest/summarize rather than recomputing dates.
+  async dashboard(ctx) {
+    const ops = ctx.store, today = isoDay();
+    const plantings = await ops.list(PLANTING);
+    const fieldById = Object.fromEntries((await ops.list(LAND)).map(l => [l.id, l.data.name]));
+    const products = Object.fromEntries((await ops.list(PRODUCT)).map(p => [p.id, p.data.name]));
+    const plantingById = Object.fromEntries(plantings.map(p => [p.id, p]));
+    const apps = await ops.list(APPLICATION);
+    const harvests = await ops.list(HARVEST);
+    const year = new Date().getFullYear();
+    const growingThisYear = plantings.filter(p => p.data.status === 'growing' && Number(p.data.year) === year);
+    const acres = Math.round(growingThisYear.reduce((s, p) => s + (Number(p.data.acres) || 0), 0) * 10) / 10;
+    const prodFor = (plantingId, field, val) => {
+      const a = apps.find(x => x.data.plantingId === plantingId && x.data[field] === val);
+      return a ? products[a.data.productId] || '' : '';
+    };
+    const reentries = (await activeReentry(ops, today)).map(d => ({ name: d.name, product: prodFor(d.planting.id, 'reiUntil', d.until), until: d.until, href: `#/crops/p/${encodeURIComponent(d.planting.id)}` }));
+    const preharvests = (await activePreharvest(ops, today)).map(d => ({ name: d.name, product: prodFor(d.planting.id, 'phiUntil', d.until), until: d.until, href: `#/crops/p/${encodeURIComponent(d.planting.id)}` }));
+    const nameOf = pid => { const p = plantingById[pid]; return p ? (fieldById[p.data.fieldId] || p.data.crop) : ''; };
+    const recent = [
+      ...apps.map(a => ({ date: a.data.date, ts: a.createdAt, href: `#/crops/p/${encodeURIComponent(a.data.plantingId)}`,
+        text: `Sprayed ${nameOf(a.data.plantingId)}${products[a.data.productId] ? ` — ${products[a.data.productId]}` : ''}${a.data.pest ? ` (${a.data.pest})` : ''}` })),
+      ...harvests.map(h => ({ date: h.data.date, ts: h.createdAt, href: `#/crops/p/${encodeURIComponent(h.data.plantingId)}`,
+        text: `Harvested ${nameOf(h.data.plantingId)} — ${h.data.yieldAmount} ${h.data.unit}` })),
+    ];
+    const growing = plantings.filter(p => p.data.status === 'growing');
+    const addHref = growing.length === 1 ? `#/crops/p/${encodeURIComponent(growing[0].id)}` : growing.length ? '#/crops' : '#/crops/new';
+    return {
+      glance: { key: 'crops', label: 'Crops this year', value: growingThisYear.length, sub: acres ? `${acres} ac planted` : '', href: '#/crops', zero: growingThisYear.length === 0, emptyText: 'Nothing growing yet — add a planting' },
+      reentries, preharvests, recent,
+      quickAdd: [{ label: 'Record a spray', href: addHref, need: growing.length ? '' : 'No plantings yet' }],
+      hasRecords: plantings.length > 0,
+    };
   },
 
   async render(el, ctx) {
@@ -103,24 +140,59 @@ async function catalogPage(el, ctx) {
   const have = await addedNames(ops);
 
   const detail = it => it.kind === 'chemical'
-    ? [it.maker, it.about, it.rei != null && `REI ${it.rei}h*`, it.phi != null && `PHI ${it.phi}d*`].filter(Boolean).join(' · ')
+    ? [it.maker, it.ai, it.about, it.rei != null && `REI ${it.rei}h*`, it.phi != null && `PHI ${it.phi}d*`].filter(Boolean).join(' · ')
     : [it.about, `by the ${it.unit}`].filter(Boolean).join(' · ');
-  const groupHTML = g => `<section class="card"><h3>${ui.esc(g.group)}</h3>
-    <ul class="rows plain">${g.items.map(it => {
-      const added = have.has(it.name.trim().toLowerCase());
-      const rup = rupNoteFor(it);
-      return `<li><span><b>${ui.esc(it.name)}</b> <span class="sub">${ui.esc(detail(it))}</span>${rup.length ? `<span class="error" style="font-weight:600">⚠ ${ui.esc(rup[0])}</span>` : ''}</span>
+  const itemLI = it => {
+    const added = have.has(it.name.trim().toLowerCase());
+    const rup = rupNoteFor(it);
+    const search = [it.name, it.ai, it.about].filter(Boolean).join(' ').toLowerCase();
+    return `<li data-type="${ui.esc(it.type || '')}" data-search="${ui.esc(search)}"><span><b>${ui.esc(it.name)}</b> <span class="sub">${ui.esc(detail(it))}</span>${rup.length ? `<span class="error" style="font-weight:600">⚠ ${ui.esc(rup[0])}</span>` : ''}</span>
         ${added ? '<span class="chip">In your supplies ✓</span>'
           : `<button type="button" class="btn btn-primary" data-add="${ui.esc(it.name)}">Add</button>`}</li>`;
-    }).join('')}</ul></section>`;
-  const sectionHTML = sec => `<h2 class="section">${ui.esc(sec.title)}</h2>${sec.note ? `<p class="sub">${ui.esc(sec.note)}</p>` : ''}${sec.catalog.map(groupHTML).join('')}`;
+  };
+  const groupHTML = g => `<section class="card catalog-group" data-group="${ui.esc(g.group)}"><h3>${ui.esc(g.group)}</h3>
+    <ul class="rows plain">${g.items.map(itemLI).join('')}</ul></section>`;
+  // The chemical section gets a search box and type filter; seed/fertilizer are short, shown as-is.
+  const toolsHTML = `<div class="catalog-tools no-print">
+      <input type="search" id="chemSearch" placeholder="Search name or active ingredient" aria-label="Search chemicals" autocomplete="off">
+      <div class="chips" role="group" aria-label="Filter by type">
+        <button type="button" class="chip-btn on" data-filter="All" aria-pressed="true">All</button>
+        ${CHEMICAL_TYPES.map(t => `<button type="button" class="chip-btn" data-filter="${t}" aria-pressed="false">${t}s</button>`).join('')}
+      </div></div>
+    <p class="sub" id="chemNone" hidden>No chemicals match — try a different word, or add yours by hand under Supplies.</p>`;
+  const sectionHTML = sec => `<h2 class="section">${ui.esc(sec.title)}</h2>${sec.note ? `<p class="sub">${ui.esc(sec.note)}</p>` : ''}${sec.searchable ? toolsHTML : ''}${sec.catalog.map(groupHTML).join('')}`;
 
   el.innerHTML = `<div><p class="no-print"><a href="#/crops">← Crops</a></p>
       <h1>Input catalog</h1>
-      <p class="lead">Tap <b>Add</b> to drop a chemical, seed or fertilizer into your Supplies. A chemical brings its re-entry time, so applications can set a "stay out" reminder for you.</p></div>
-    <div class="note warn">*REI and pre-harvest come from the product label and change with the crop. These are a starting point, <b>not a replacement for the label</b> — confirm and edit any time under More ▸ Supplies.</div>
+      <p class="lead">Tap <b>Add</b> to drop a chemical, seed or fertilizer into your Supplies. A chemical brings its re-entry time (where known), so applications can set a "stay out" reminder for you.</p></div>
+    <div class="note warn">*REI and pre-harvest come from the product label and change with the crop; EPA No. and signal word come from your jug. These are a starting point, <b>not a replacement for the label</b> — confirm and edit any time under More ▸ Supplies.</div>
     <div id="catalogBody">${CATALOG_SECTIONS.map(sectionHTML).join('')}</div>
     <p class="sub">Don't see yours? Add it by hand under <a href="#/more">More ▸ Supplies</a>.</p>`;
+
+  // Offline search + type filter over the chemical groups only.
+  const chemGroups = [...el.querySelectorAll('.catalog-group')].filter(s => CHEMICAL_TYPES.some(t => s.dataset.group === `${t}s`));
+  const searchBox = el.querySelector('#chemSearch');
+  const none = el.querySelector('#chemNone');
+  let type = 'All';
+  const applyFilter = () => {
+    const q = (searchBox?.value || '').trim().toLowerCase();
+    let anyVisible = false;
+    for (const sec of chemGroups) {
+      let groupVisible = false;
+      sec.querySelectorAll('li[data-search]').forEach(li => {
+        const show = (type === 'All' || li.dataset.type === type) && (!q || li.dataset.search.includes(q));
+        li.hidden = !show; if (show) groupVisible = true;
+      });
+      sec.hidden = !groupVisible; if (groupVisible) anyVisible = true;
+    }
+    if (none) none.hidden = anyVisible;
+  };
+  searchBox?.addEventListener('input', applyFilter);
+  el.querySelectorAll('.chip-btn').forEach(c => c.addEventListener('click', () => {
+    type = c.dataset.filter;
+    el.querySelectorAll('.chip-btn').forEach(x => { const on = x === c; x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); });
+    applyFilter();
+  }));
 
   el.querySelectorAll('[data-add]').forEach(b => b.addEventListener('click', async () => {
     const item = catalogItems().find(it => it.name === b.dataset.add);
