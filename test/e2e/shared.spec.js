@@ -25,6 +25,19 @@ async function openMore(page, name) {
 
 const h1 = page => page.getByRole('heading', { level: 1 });
 
+test('a number field keeps the exact value typed (step="any", no spinner rounding)', async ({ page }) => {
+  await setUp(page);
+  await openMore(page, 'Land');
+  await page.getByRole('link', { name: 'Add land' }).click();
+  await page.getByLabel('Name').fill('Back 40');
+  await page.getByLabel('Used as').selectOption('field');
+  const acres = page.getByLabel('Acres (optional)');
+  await expect(acres).toHaveAttribute('step', 'any'); // decimals allowed; the step never rounds a typed value
+  await acres.fill('40.25');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('.rows')).toContainText('40.25 acres');
+});
+
 test('the More screen lists every shared record kind', async ({ page }) => {
   await setUp(page);
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'More' }).click();

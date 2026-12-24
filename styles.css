@@ -146,6 +146,12 @@ input[type="date"] { min-height: 3.1rem; padding: 0.5rem 0.75rem; border: 2px so
   .stats, .quick { grid-template-columns: minmax(0, 1fr); }
   .hero-text h1 { font-size: 1.6rem; }
 }
+
+/* No up/down spinner on number fields: it nudges a typed value by a whole step and crowds the field.
+   Values are entered by hand (step="any"), so nothing is rounded. */
+input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 @media (max-width: 560px) { .totals { grid-template-columns: minmax(0, 1fr); } }
 @media print {
   .appbar, .site-foot, .no-print, button, .btn, form, #notes { display: none !important; }
