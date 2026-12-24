@@ -58,6 +58,31 @@ test('add an animal, weigh it, and see it in the head count', async ({ page }) =
   expect(errors).toEqual([]);
 });
 
+test('the latest weight is the one entered last when two are on the same day', async ({ page }) => {
+  const errors = errorsOf(page);
+  await setUp(page);
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Herd' }).click();
+  await page.getByRole('link', { name: 'Add an animal' }).click();
+  await page.getByLabel('Tag or ID').fill('404');
+  await page.getByLabel('Sex').selectOption('cow');
+  await page.getByRole('button', { name: 'Add animal' }).click();
+
+  const wf = page.locator('#weightForm');
+  await wf.getByLabel('Date').fill('2026-06-01');
+  await wf.getByLabel('Weight (lb)').fill('600');
+  await wf.getByRole('button', { name: 'Save weight' }).click();
+  await expect(page.locator('.rows.plain')).toContainText('600 lb'); // first one recorded before the second
+  await wf.getByLabel('Date').fill('2026-06-01');
+  await wf.getByLabel('Weight (lb)').fill('650');
+  await wf.getByRole('button', { name: 'Save weight' }).click();
+
+  // the heavier weight, entered second, is the latest — on the animal page and in the roster
+  await expect(page.getByText('Latest: 650 lb on', { exact: false })).toBeVisible();
+  await page.getByRole('link', { name: '← Herd' }).click();
+  await expect(page.getByRole('link', { name: /404 .*650 lb/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test('treating from Supplies sets a withdrawal reminder that shows on Today', async ({ page }) => {
   const errors = errorsOf(page);
   await setUp(page);

@@ -20,7 +20,11 @@ import {
 const label = (list, val) => list.find(([v]) => v === val)?.[1] || val || '';
 const latestBy = (records, key) => {
   const by = {};
-  for (const r of records) { const k = r.data[key]; if (!by[k] || r.data.date > by[k].data.date) by[k] = r; }
+  for (const r of records) {
+    const k = r.data[key], cur = by[k];
+    // Most recent by date; for two on the same day, the one entered later (higher createdAt) wins.
+    if (!cur || r.data.date > cur.data.date || (r.data.date === cur.data.date && r.createdAt > cur.createdAt)) by[k] = r;
+  }
   return by;
 };
 
@@ -377,7 +381,7 @@ async function animalPage(el, ctx, id, sub) {
   if (sub === 'edit') return animalForm(el, ctx, animal);
 
   const land = await ops.get(LAND, animal.data.groupId);
-  const weights = (await ops.list(WEIGHT)).filter(w => w.data.animalId === id).sort((a, b) => b.data.date.localeCompare(a.data.date));
+  const weights = (await ops.list(WEIGHT)).filter(w => w.data.animalId === id).sort((a, b) => b.data.date.localeCompare(a.data.date) || b.createdAt - a.createdAt);
   const treatments = (await ops.list(TREATMENT)).filter(t => t.data.animalId === id).sort((a, b) => b.data.date.localeCompare(a.data.date));
   const productList = await ops.list(PRODUCT);
   const products = Object.fromEntries(productList.map(p => [p.id, p.data.name]));
