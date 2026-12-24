@@ -6,7 +6,7 @@ import { registerModule } from '../../core/modules.js';
 import { isoDay } from '../../core/dates.js';
 import { PRODUCT, LAND, CONTACT } from '../../core/entities.js';
 import {
-  ANIMAL, WEIGHT, TREATMENT, SEX, STATUS,
+  ANIMAL, WEIGHT, TREATMENT, SEX, STATUS, ROUTE,
   animalFields, weightFields, treatmentFields, saleFields,
   saveAnimal, saveWeight, saveTreatment, removeTreatment, recordSale,
   activeWithdrawals, summarize, showDate,
@@ -410,7 +410,7 @@ async function animalPage(el, ctx, id, sub) {
     </section>
     <section class="card"><h2>Treatments</h2>
       ${treatments.length ? `<ul class="rows plain">${treatments.map(t => `<li><span><b>${ui.esc(products[t.data.productId] || 'Medicine')}</b>
-        <span class="sub">${ui.esc(showDate(t.data.date))}${t.data.amount ? ` · ${t.data.amount}` : ''}${t.data.reason ? ` · ${ui.esc(t.data.reason)}` : ''}${t.data.meatUntil ? ` · clears ${ui.esc(showDate(t.data.meatUntil))}` : ''}</span></span>
+        <span class="sub">${ui.esc(showDate(t.data.date))}${t.data.amount ? ` · ${t.data.amount}` : ''}${t.data.route ? ` · ${ui.esc(label(ROUTE, t.data.route))}` : ''}${t.data.reason ? ` · ${ui.esc(t.data.reason)}` : ''}${t.data.meatUntil ? ` · clears ${ui.esc(showDate(t.data.meatUntil))}` : ''}</span></span>
         ${ctx.can('edit') ? `<button type="button" class="btn btn-danger" data-del-treat="${ui.esc(t.id)}">Delete</button>` : ''}</li>`).join('')}</ul>` : '<p class="sub">No treatments yet.</p>'}
       ${ctx.can('edit') ? `${vetLine}${restrictedNote(ui, productList)}<form id="treatForm" novalidate><h3>Record a treatment</h3>${ui.fieldsHTML(treatmentFields, { date: isoDay() }, { refs: await refOptions(ops, treatmentFields) })}
         <p class="hint">Picks a medicine from Supplies, takes the amount out of stock, and sets a reminder for its meat and milk withdrawal.</p>

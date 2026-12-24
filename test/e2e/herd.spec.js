@@ -58,6 +58,31 @@ test('add an animal, weigh it, and see it in the head count', async ({ page }) =
   expect(errors).toEqual([]);
 });
 
+test('a treatment records how it was given, and shows it in the history', async ({ page }) => {
+  const errors = errorsOf(page);
+  await setUp(page);
+  await openMore(page, 'Supplies');
+  await page.getByRole('link', { name: 'Add a supply' }).click();
+  await page.getByLabel('Name').fill('Draxxin');
+  await page.getByLabel('Kind').selectOption('medicine');
+  await page.getByLabel('Counted in').selectOption('ml');
+  await page.getByRole('button', { name: 'Save' }).click();
+
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Herd' }).click();
+  await page.getByRole('link', { name: 'Add an animal' }).click();
+  await page.getByLabel('Tag or ID').fill('505');
+  await page.getByLabel('Sex').selectOption('steer');
+  await page.getByRole('button', { name: 'Add animal' }).click();
+
+  const tf = page.locator('#treatForm');
+  await tf.getByLabel('Medicine from Supplies').selectOption({ label: 'Draxxin' });
+  await tf.getByLabel('How given').selectOption('IM');
+  await tf.getByRole('button', { name: 'Save treatment' }).click();
+
+  await expect(page.locator('.card', { hasText: 'Treatments' })).toContainText('In the muscle (IM)');
+  expect(errors).toEqual([]);
+});
+
 test('the latest weight is the one entered last when two are on the same day', async ({ page }) => {
   const errors = errorsOf(page);
   await setUp(page);

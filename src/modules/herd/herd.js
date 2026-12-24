@@ -18,7 +18,7 @@ export const TREATMENT = 'treatment';
 // What a head of cattle can be. Sex drives nothing in code yet; it's here for the record and for sorting.
 export const SEX = [['cow', 'Cow'], ['bull', 'Bull'], ['heifer', 'Heifer'], ['steer', 'Steer'], ['calf', 'Calf (unweaned)']];
 export const STATUS = [['current', 'On the ranch'], ['sold', 'Sold'], ['died', 'Died or butchered']];
-const ROUTE = [['SQ', 'Under the skin (SQ)'], ['IM', 'In the muscle (IM)'], ['oral', 'By mouth'], ['pour', 'Pour-on'], ['other', 'Other']];
+export const ROUTE = [['SQ', 'Under the skin (SQ)'], ['IM', 'In the muscle (IM)'], ['oral', 'By mouth'], ['pour', 'Pour-on'], ['other', 'Other']];
 
 export const animalFields = [
   { key: 'tag', label: 'Tag or ID', type: 'text', required: true, max: 40, hint: 'Ear tag, brand or whatever you call this animal.' },
