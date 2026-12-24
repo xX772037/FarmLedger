@@ -97,6 +97,32 @@ test('an application from Supplies sets a re-entry reminder shown on Today', asy
   expect(errors).toEqual([]);
 });
 
+test('the application product list shows only crop inputs, not animal medicines', async ({ page }) => {
+  await setUp(page);
+  await addField(page);
+  await openMore(page, 'Supplies');
+  await page.getByRole('link', { name: 'Add a supply' }).click();
+  await page.getByLabel('Name').fill('Roundup PowerMAX');
+  await page.getByLabel('Kind').selectOption('chemical');
+  await page.getByLabel('Counted in').selectOption('gal');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('link', { name: 'Add a supply' }).click();
+  await page.getByLabel('Name').fill('Vision 7');
+  await page.getByLabel('Kind').selectOption('vaccine'); // an animal medicine
+  await page.getByLabel('Counted in').selectOption('dose');
+  await page.getByRole('button', { name: 'Save' }).click();
+
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Crops' }).click();
+  await page.getByRole('link', { name: 'Add a planting' }).click();
+  await page.getByLabel('Field').selectOption({ label: 'North 80' });
+  await page.getByLabel('Crop', { exact: true }).fill('Corn');
+  await page.getByRole('button', { name: 'Add planting' }).click();
+
+  const sel = page.locator('#appForm').getByLabel('Product from Supplies');
+  await expect(sel.locator('option', { hasText: 'Roundup PowerMAX' })).toHaveCount(1);
+  await expect(sel.locator('option', { hasText: 'Vision 7' })).toHaveCount(0);
+});
+
 test('harvest marks the planting done, and a sale lands in the shared ledger', async ({ page }) => {
   const errors = errorsOf(page);
   await setUp(page);

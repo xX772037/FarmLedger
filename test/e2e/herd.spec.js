@@ -58,6 +58,31 @@ test('add an animal, weigh it, and see it in the head count', async ({ page }) =
   expect(errors).toEqual([]);
 });
 
+test('the treatment medicine list shows only animal-health supplies, not crop inputs', async ({ page }) => {
+  await setUp(page);
+  await openMore(page, 'Supplies');
+  await page.getByRole('link', { name: 'Add a supply' }).click();
+  await page.getByLabel('Name').fill('Vision 7');
+  await page.getByLabel('Kind').selectOption('vaccine');
+  await page.getByLabel('Counted in').selectOption('dose');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('link', { name: 'Add a supply' }).click();
+  await page.getByLabel('Name').fill('Roundup');
+  await page.getByLabel('Kind').selectOption('chemical'); // a crop input
+  await page.getByLabel('Counted in').selectOption('gal');
+  await page.getByRole('button', { name: 'Save' }).click();
+
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Herd' }).click();
+  await page.getByRole('link', { name: 'Add an animal' }).click();
+  await page.getByLabel('Tag or ID').fill('606');
+  await page.getByLabel('Sex').selectOption('cow');
+  await page.getByRole('button', { name: 'Add animal' }).click();
+
+  const sel = page.locator('#treatForm').getByLabel('Medicine from Supplies');
+  await expect(sel.locator('option', { hasText: 'Vision 7' })).toHaveCount(1);
+  await expect(sel.locator('option', { hasText: 'Roundup' })).toHaveCount(0);
+});
+
 test('a treatment records how it was given, and shows it in the history', async ({ page }) => {
   const errors = errorsOf(page);
   await setUp(page);

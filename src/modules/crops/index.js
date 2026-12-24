@@ -18,7 +18,8 @@ const label = (list, val) => list.find(([v]) => v === val)?.[1] || val || '';
 async function refOptions(ops, fields) {
   const refs = {};
   for (const f of fields.filter(x => x.type === 'ref')) {
-    refs[f.refType] = (await ops.list(f.refType)).map(r => ({ id: r.id, label: r.data.name || '—' }));
+    const rows = (await ops.list(f.refType)).filter(f.refFilter || (() => true));
+    refs[f.refType] = rows.map(r => ({ id: r.id, label: r.data.name || '—' }));
   }
   return refs;
 }

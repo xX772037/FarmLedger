@@ -6,7 +6,7 @@ import { registerModule } from '../../core/modules.js';
 import { isoDay } from '../../core/dates.js';
 import { PRODUCT, LAND, CONTACT } from '../../core/entities.js';
 import {
-  ANIMAL, WEIGHT, TREATMENT, SEX, STATUS, ROUTE,
+  ANIMAL, WEIGHT, TREATMENT, SEX, STATUS, ROUTE, TREATMENT_KINDS,
   animalFields, weightFields, treatmentFields, saleFields,
   saveAnimal, saveWeight, saveTreatment, removeTreatment, recordSale,
   activeWithdrawals, summarize, showDate,
@@ -32,7 +32,8 @@ const latestBy = (records, key) => {
 async function refOptions(ops, fields) {
   const refs = {};
   for (const f of fields.filter(x => x.type === 'ref')) {
-    refs[f.refType] = (await ops.list(f.refType)).map(r => ({ id: r.id, label: r.data.name || r.data.tag || '—' }));
+    const rows = (await ops.list(f.refType)).filter(f.refFilter || (() => true));
+    refs[f.refType] = rows.map(r => ({ id: r.id, label: r.data.name || r.data.tag || '—' }));
   }
   return refs;
 }
@@ -226,13 +227,13 @@ async function logTreatment(el, ctx, conditionId) {
   const fields = [
     { key: 'animalId', label: 'Animal', type: 'ref', refType: ANIMAL, required: true },
     { key: 'date', label: 'Date', type: 'date', required: true },
-    { key: 'productId', label: 'Drug given (from Supplies)', type: 'ref', refType: PRODUCT, required: true, hint: 'Pick the medicine. Its withdrawal sets the "do not ship" reminder.' },
+    { key: 'productId', label: 'Drug given (from Supplies)', type: 'ref', refType: PRODUCT, refFilter: r => TREATMENT_KINDS.includes(r.data.kind), required: true, hint: 'Pick the medicine. Its withdrawal sets the "do not ship" reminder.' },
     { key: 'amount', label: 'Amount given', type: 'number', min: 0, max: 1e6 },
     { key: 'route', label: 'How given', type: 'select', options: [['SQ', 'Under the skin (SQ)'], ['IM', 'In the muscle (IM)'], ['oral', 'By mouth'], ['pour', 'Pour-on'], ['other', 'Other']] },
   ];
   const refs = {
     [ANIMAL]: animals.map(a => ({ id: a.id, label: `${a.data.tag}${a.data.name ? ` · ${a.data.name}` : ''}` })),
-    [PRODUCT]: products.map(p => ({ id: p.id, label: p.data.name })),
+    [PRODUCT]: products.filter(p => TREATMENT_KINDS.includes(p.data.kind)).map(p => ({ id: p.id, label: p.data.name })),
   };
 
   el.innerHTML = `<div><p class="no-print"><a href="#/herd/health/c/${encodeURIComponent(conditionId)}">← ${ui.esc(c.name)}</a></p><h1>Log a treatment</h1>

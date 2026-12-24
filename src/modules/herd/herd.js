@@ -36,9 +36,12 @@ export const weightFields = [
   { key: 'lb', label: 'Weight (lb)', type: 'number', required: true, min: 1, max: 5000 },
 ];
 
+// The supply kinds a treatment can draw on: the animal-health ones, not crop inputs.
+export const TREATMENT_KINDS = ['vaccine', 'medicine', 'dewormer'];
+
 export const treatmentFields = [
   { key: 'date', label: 'Date', type: 'date', required: true },
-  { key: 'productId', label: 'Medicine from Supplies', type: 'ref', refType: PRODUCT, required: true, hint: 'Add it under Supplies first. The withdrawal days come from there.' },
+  { key: 'productId', label: 'Medicine from Supplies', type: 'ref', refType: PRODUCT, refFilter: r => TREATMENT_KINDS.includes(r.data.kind), required: true, hint: 'Add it under Supplies first. The withdrawal days come from there.' },
   { key: 'amount', label: 'Amount given', type: 'number', min: 0, max: 1e6, hint: 'In the unit the supply is counted in. Comes out of what you have on hand.' },
   { key: 'route', label: 'How given', type: 'select', options: ROUTE },
   { key: 'reason', label: 'For', type: 'text', max: 80, hint: 'Like "pinkeye", "blackleg shot", "worming".' },
