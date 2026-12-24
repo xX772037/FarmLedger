@@ -53,6 +53,18 @@ document.addEventListener('submit', e => {
   setTimeout(release, 2000);
 }, true);
 
+// Clear a field's validation message and red highlight the moment the person starts fixing it; the
+// field is re-checked on the next submit. Delegated once, for every form on every screen.
+const clearFieldError = e => {
+  const el = e.target;
+  if (!el || !el.name || el.getAttribute('aria-invalid') !== 'true') return;
+  el.removeAttribute('aria-invalid');
+  const out = el.closest('form')?.querySelector(`[data-error="${CSS.escape(el.name)}"]`);
+  if (out) { out.textContent = ''; out.hidden = true; }
+};
+app.addEventListener('input', clearFieldError);
+app.addEventListener('change', clearFieldError);
+
 // ---------------------------------------------------------------- routing
 
 const navigate = path => { if (location.hash !== `#${path}`) location.hash = path; else render(); };

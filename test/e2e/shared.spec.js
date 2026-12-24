@@ -25,6 +25,21 @@ async function openMore(page, name) {
 
 const h1 = page => page.getByRole('heading', { level: 1 });
 
+test('a validation message and its red highlight clear as soon as the field is corrected', async ({ page }) => {
+  await setUp(page);
+  await openMore(page, 'Land');
+  await page.getByRole('link', { name: 'Add land' }).click();
+  await page.getByRole('button', { name: 'Save' }).click(); // Name is required and missing
+
+  const name = page.getByLabel('Name');
+  await expect(name).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('[data-error="name"]')).toBeVisible();
+
+  await name.fill('North 80'); // correcting it clears the message and the highlight
+  await expect(name).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('[data-error="name"]')).toBeHidden();
+});
+
 test('a number field keeps the exact value typed (step="any", no spinner rounding)', async ({ page }) => {
   await setUp(page);
   await openMore(page, 'Land');
